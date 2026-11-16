@@ -141,11 +141,11 @@
     <string name="settings_clock_alignment_center">Center</string>
     <string name="settings_clock_alignment_right">Right</string>
     <string name="settings_status_clock_shown_title">Show clock</string>
-    <string name="settings_status_clock_shown_summary">The clock in the status bar. Off frees its room.</string>
-    <string name="settings_orientation_chips_in_row_title">Chips and pills in the keys panel</string>
-    <string name="settings_orientation_chips_in_row_summary">On: the window pills and the orientation chips stand above the extra keys, and the status bar is put away. Off: the chips take the clock\'s place while the clock is off.</string>
-    <string name="settings_command_box_popup_title">Command box as a popup</string>
-    <string name="settings_command_box_popup_summary">On: the command box opens as a floating popup you can move and resize, from the Toggle command box key, and the row under the keys is put away.</string>
+    <string name="settings_status_clock_shown_summary">The time in the status bar. Off gives its room to the context chips.</string>
+    <string name="settings_context_chips_in_row_title">Context chips above the keys</string>
+    <string name="settings_context_chips_in_row_summary">Show the machine, folder, chat and limits above the extra keys, beside the window chips, in place of the status bar.</string>
+    <string name="settings_command_box_popup_title">Floating command box</string>
+    <string name="settings_command_box_popup_summary">Type a command in a box you can move and resize, opened from the Toggle command box key.</string>
     <string name="command_box_cut">Cut</string>
     <string name="command_box_copy">Copy</string>
     <string name="command_box_paste">Paste</string>

@@ -708,12 +708,13 @@ public final class TermuxPreferenceConstants {
         public static final boolean DEFAULT_STATUS_CLOCK_SHOWN = true;
 
         /**
-         * MadameLabs fork: where the orientation chips stand — off, in the clock's cell of the
+         * MadameLabs fork: where the context chips stand — off, in the clock's cell of the
          * widget slot while the clock is off; on, in the status row beside the window pills,
          * where a folded bar still shows them.
          */
-        public static final String KEY_ORIENTATION_CHIPS_IN_ROW = "orientation_chips_in_row";
-        public static final boolean DEFAULT_ORIENTATION_CHIPS_IN_ROW = false;
+        // The stored name predates the Context bar name; kept so the setting survives the rename.
+        public static final String KEY_CONTEXT_CHIPS_IN_ROW = "orientation_chips_in_row";
+        public static final boolean DEFAULT_CONTEXT_CHIPS_IN_ROW = false;
 
         /**
          * MadameLabs fork: the command box as a floating popup (CommandBoxPopup) rather than the

@@ -1088,15 +1088,15 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_STATUS_CLOCK_SHOWN, value, false);
     }
 
-    /** MadameLabs fork: the orientation chips in the status row rather than the clock's cell. */
-    public boolean isOrientationChipsInRow() {
+    /** MadameLabs fork: the context chips in the status row rather than the clock's cell. */
+    public boolean isContextChipsInRow() {
         return SharedPreferenceUtils.getBoolean(mSharedPreferences,
-            TERMUX_APP.KEY_ORIENTATION_CHIPS_IN_ROW, TERMUX_APP.DEFAULT_ORIENTATION_CHIPS_IN_ROW);
+            TERMUX_APP.KEY_CONTEXT_CHIPS_IN_ROW, TERMUX_APP.DEFAULT_CONTEXT_CHIPS_IN_ROW);
     }
 
-    public void setOrientationChipsInRow(boolean value) {
+    public void setContextChipsInRow(boolean value) {
         SharedPreferenceUtils.setBoolean(mSharedPreferences,
-            TERMUX_APP.KEY_ORIENTATION_CHIPS_IN_ROW, value, false);
+            TERMUX_APP.KEY_CONTEXT_CHIPS_IN_ROW, value, false);
     }
 
     /** MadameLabs fork: the command box as a floating popup, the row under the keys put away. */

@@ -38,7 +38,7 @@ public class TerminalIOPreferencesDataStoreStatusClockTest {
         assertTrue(TermuxAppSharedPreferences.build(context).isStatusClockShown());
     }
 
-    /** MadameLabs fork: the orientation chips' place toggles through the same store. */
+    /** MadameLabs fork: the context chips' place toggles through the same store. */
     @Test
     public void chipsInRowRoundTripsThroughTheDataStore() {
         Context context = RuntimeEnvironment.getApplication();
@@ -46,8 +46,8 @@ public class TerminalIOPreferencesDataStoreStatusClockTest {
 
         assertFalse("the clock's cell by default", store.getBoolean("orientation_chips_in_row", true));
         store.putBoolean("orientation_chips_in_row", true);
-        assertTrue(TermuxAppSharedPreferences.build(context).isOrientationChipsInRow());
+        assertTrue(TermuxAppSharedPreferences.build(context).isContextChipsInRow());
         store.putBoolean("orientation_chips_in_row", false);
-        assertFalse(TermuxAppSharedPreferences.build(context).isOrientationChipsInRow());
+        assertFalse(TermuxAppSharedPreferences.build(context).isContextChipsInRow());
     }
 }

@@ -11,8 +11,8 @@
             app:defaultValue="true" />
         <SwitchPreferenceCompat
             app:key="orientation_chips_in_row"
-            app:title="@string/settings_orientation_chips_in_row_title"
-            app:summary="@string/settings_orientation_chips_in_row_summary"
+            app:title="@string/settings_context_chips_in_row_title"
+            app:summary="@string/settings_context_chips_in_row_summary"
             app:defaultValue="false" />
         <!-- MadameLabs fork: the session indicator's and window pills' corner (the chip knob). -->
         <ListPreference

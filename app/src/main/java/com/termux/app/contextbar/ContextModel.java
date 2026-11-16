@@ -1,4 +1,4 @@
-package com.termux.app.orientacao;
+package com.termux.app.contextbar;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -7,11 +7,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Decides the orientation bar's chips from what a pane reports (MadameLabs fork). Free of Android
+ * Decides the context bar's chips from what a pane reports (MadameLabs fork). Free of Android
  * so every rule is unit-tested: the machine is never a guess — a remote OSC 7 first, then the
  * destination of an {@code ssh} in the foreground, and only then this device.
  */
-public final class OrientationModel {
+public final class ContextModel {
 
     /** This device, whose hostname is always "localhost" under the TLNix. */
     public static final String LOCAL_MACHINE = "tlnix";
@@ -23,19 +23,19 @@ public final class OrientationModel {
     /** ssh options that take a value as the next argument. */
     private static final String SSH_VALUE_OPTIONS = "BbcDEeFIiJLlmOoPpQRSWw";
 
-    private OrientationModel() {}
+    private ContextModel() {}
 
     @NonNull
-    public static OrientationLine resolve(@NonNull OrientationInput in) {
+    public static ContextLine resolve(@NonNull ContextInput in) {
         return resolve(in, CHAT_MAX);
     }
 
     /**
-     * As {@link #resolve(OrientationInput)}, the chat cut at {@code chatMax} characters: the keys
+     * As {@link #resolve(ContextInput)}, the chat cut at {@code chatMax} characters: the keys
      * panel's chat row (MadameLabs fork) passes no cap and fits the name to its width instead.
      */
     @NonNull
-    public static OrientationLine resolve(@NonNull OrientationInput in, int chatMax) {
+    public static ContextLine resolve(@NonNull ContextInput in, int chatMax) {
         String machine;
         String path;
         String sshTarget = sshDestination(in.foregroundCommand);
@@ -53,7 +53,7 @@ public final class OrientationModel {
         String chat = in.agentPresent ? cut(in.title, chatMax) : null;
         Integer fiveHour = in.agentPresent ? percent(in.fiveHour) : null;
         Integer weekly = in.agentPresent ? percent(in.weekly) : null;
-        return new OrientationLine(machine, path, chat, fiveHour, weekly, resetTime(in.fiveHourReset),
+        return new ContextLine(machine, path, chat, fiveHour, weekly, resetTime(in.fiveHourReset),
             resetDay(in.weeklyReset));
     }
 
@@ -62,7 +62,7 @@ public final class OrientationModel {
      * its end behind "…/", then goes; the machine and the limits always stay.
      */
     @NonNull
-    public static OrientationLine fit(@NonNull OrientationLine line, int maxChars) {
+    public static ContextLine fit(@NonNull ContextLine line, int maxChars) {
         int fixed = line.machine.length() + limitsLength(line);
         String path = line.path;
         String chat = line.chat;
@@ -131,7 +131,7 @@ public final class OrientationModel {
         return "…/" + end;
     }
 
-    private static int limitsLength(@NonNull OrientationLine line) {
+    private static int limitsLength(@NonNull ContextLine line) {
         int n = 0;
         if (line.fiveHour != null) n += String.valueOf(line.fiveHour).length() + 1;
         if (line.fiveHourReset != null) n += line.fiveHourReset.length();

@@ -1,4 +1,4 @@
-package com.termux.app.orientacao;
+package com.termux.app.contextbar;
 
 import android.content.Context;
 import android.graphics.Color;
@@ -20,12 +20,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The orientation chips in the status bar's clock cell (MadameLabs fork): machine, folder and chat on the left,
+ * The context chips in the status bar's clock cell (MadameLabs fork): machine, folder and chat on the left,
  * the harness's 5 h and weekly spend on the right. Dressed like the window pills beside them: a
  * fully rounded body with a thin outline and a faint fill in the chip's Catppuccin Mocha colour,
  * the icon in that colour (drawn by the bundled Nerd Font symbols face) and the text in white.
  */
-public class OrientationBarView extends LinearLayout {
+public class ContextBarView extends LinearLayout {
 
     static final int TEXT = Color.WHITE;
     static final int RED = Color.parseColor("#f38ba8");
@@ -54,11 +54,11 @@ public class OrientationBarView extends LinearLayout {
     private final Chip mMachine, mFolder, mChat, mFiveHour, mWeekly;
     private final float mDensity;
 
-    public OrientationBarView(@NonNull Context context) {
+    public ContextBarView(@NonNull Context context) {
         this(context, null);
     }
 
-    public OrientationBarView(@NonNull Context context, @Nullable AttributeSet attrs) {
+    public ContextBarView(@NonNull Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
         mDensity = context.getResources().getDisplayMetrics().density;
         setOrientation(HORIZONTAL);
@@ -141,7 +141,7 @@ public class OrientationBarView extends LinearLayout {
     }
 
     /** Draws {@code line}; a null field hides its chip. */
-    public void render(@NonNull OrientationLine line) {
+    public void render(@NonNull ContextLine line) {
         show(mMachine, line.machine, false);
         show(mFolder, line.path, false);
         show(mChat, line.chat, false);
@@ -199,7 +199,7 @@ public class OrientationBarView extends LinearLayout {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
-    /** About how many characters fit across, for {@link OrientationModel#fit}. */
+    /** About how many characters fit across, for {@link ContextModel#fit}. */
     public int maxChars(int widthPx) {
         float charPx = mMachine.text.getPaint().measureText("m");
         int perChip = 4; // icon, its gap and the rounded ends, in characters
@@ -218,7 +218,7 @@ public class OrientationBarView extends LinearLayout {
 
     /** MadameLabs fork: the 5 h chip's percent, then when it renews in a smaller face. */
     @NonNull
-    static CharSequence fiveHourText(@NonNull OrientationLine line) {
+    static CharSequence fiveHourText(@NonNull ContextLine line) {
         return withReset(line.fiveHour, line.fiveHourReset);
     }
 

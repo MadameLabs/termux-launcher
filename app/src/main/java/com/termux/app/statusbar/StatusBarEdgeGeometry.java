@@ -139,12 +139,12 @@ public final class StatusBarEdgeGeometry {
         return capsule ? ROW_EXPANDED_CAPSULE_DP : ROW_EXPANDED_DOCKED_DP;
     }
 
-    /** barra-de-orientacao (MadameLabs fork): the slot's height while it holds only the chips. */
+    /** context bar (MadameLabs fork): the slot's height while it holds only the chips. */
     public static final float CHIPS_SLOT_DP = 30f;
     private static boolean sChipsOnlySlot;
 
     /**
-     * MadameLabs fork: with the clock off and the orientation chips in its cell, the slot is only
+     * MadameLabs fork: with the clock off and the context chips in its cell, the slot is only
      * as tall as the chips, so the expanded bar stops keeping the clock's height. True if changed.
      */
     public static boolean setChipsOnlySlot(boolean chipsOnly) {

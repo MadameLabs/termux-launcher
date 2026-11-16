@@ -1222,7 +1222,7 @@ public final class TerminalEmulator {
     private void setReportedWorkingDirectory(String uri) {
         if (uri == null || uri.isEmpty()) {
             mReportedWorkingDirectory = null;
-            setRemoteOrientation(null, null); // barra-de-orientacao
+            setRemoteContext(null, null); // context bar
             return;
         }
         if (!uri.regionMatches(true, 0, "file://", 0, 7)) {
@@ -1236,27 +1236,27 @@ public final class TerminalEmulator {
             return;
         }
         String host = hostAndPath.substring(0, pathStart);
-        // barra-de-orientacao: "user@host" names the same machine as "host".
+        // context bar: "user@host" names the same machine as "host".
         String bareHost = host.substring(host.lastIndexOf('@') + 1);
         if (!(bareHost.isEmpty() || bareHost.equalsIgnoreCase("localhost"))) {
-            // A remote shell's directory does not exist on this device, but the orientation bar
+            // A remote shell's directory does not exist on this device, but the context bar
             // shows where that shell is.
             String remotePath = percentDecode(hostAndPath.substring(pathStart));
-            if (remotePath != null && !remotePath.isEmpty()) setRemoteOrientation(host, remotePath);
+            if (remotePath != null && !remotePath.isEmpty()) setRemoteContext(host, remotePath);
             return;
         }
-        setRemoteOrientation(null, null); // barra-de-orientacao
+        setRemoteContext(null, null); // context bar
         String path = percentDecode(hostAndPath.substring(pathStart));
         if (path != null && !path.isEmpty())
             mReportedWorkingDirectory = path;
     }
 
-    // barra-de-orientacao (MadameLabs fork): what the orientation bar reads from this pane.
+    // context bar (MadameLabs fork): what the context bar reads from this pane.
 
     @Nullable private String mRemoteUserHost;
     @Nullable private String mRemotePath;
     private final Map<String, String> mUserVars = new LinkedHashMap<>();
-    private long mOrientationStamp;
+    private long mContextStamp;
 
     /** {@code user@host} (or {@code host}) of the last OSC 7 from another machine; null once a local one came. */
     @Nullable
@@ -1277,15 +1277,15 @@ public final class TerminalEmulator {
     }
 
     /** Grows on every change to the remote host, its path or a user variable. */
-    public long getOrientationStamp() {
-        return mOrientationStamp;
+    public long getContextStamp() {
+        return mContextStamp;
     }
 
-    private void setRemoteOrientation(@Nullable String userHost, @Nullable String path) {
+    private void setRemoteContext(@Nullable String userHost, @Nullable String path) {
         if (Objects.equals(userHost, mRemoteUserHost) && Objects.equals(path, mRemotePath)) return;
         mRemoteUserHost = userHost;
         mRemotePath = path;
-        mOrientationStamp++;
+        mContextStamp++;
     }
 
     /** {@code name=base64}, iTerm's SetUserVar; anything malformed is dropped. */
@@ -1303,7 +1303,7 @@ public final class TerminalEmulator {
         }
         if (value.equals(mUserVars.get(name))) return;
         mUserVars.put(name, value);
-        mOrientationStamp++;
+        mContextStamp++;
     }
 
     /**
@@ -1633,7 +1633,7 @@ public final class TerminalEmulator {
                 case GhosttyNative.EVENT_KITTY_NOTIFICATION:
                     if (first != null) mKittyNotifications.handle(first, mKittyNotificationHandler);
                     break;
-                case GhosttyNative.EVENT_USER_VAR: // barra-de-orientacao
+                case GhosttyNative.EVENT_USER_VAR: // context bar
                     if (first != null) setUserVar(first);
                     break;
                 default:
@@ -4661,7 +4661,7 @@ public final class TerminalEmulator {
                         mCursorCol = col;
                     }
                 } else if (controlCommandPrefix.startsWith("SetUserVar=")) {
-                    // barra-de-orientacao
+                    // context bar
                     setUserVar(mOSCOrDeviceControlArgs.substring(5 + "SetUserVar=".length()));
                 } else if (controlCommandPrefix.startsWith("ReportCellSize")) {
                     mSession.write(String.format(Locale.US, "\0331337;ReportCellSize=%d;%d\007", mCellHeightPixels, mCellWidthPixels));

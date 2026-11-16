@@ -3,11 +3,11 @@ package com.termux.terminal;
 import java.nio.charset.StandardCharsets;
 
 /**
- * The orientation bar's reads (MadameLabs fork) are the same on the Fast (libghostty-vt) core as on
+ * The context bar's reads (MadameLabs fork) are the same on the Fast (libghostty-vt) core as on
  * the Java one: the user and host of a remote OSC 7, and iTerm's SetUserVar, which libghostty-vt
  * drops and the JNI sniffer hands to Java.
  */
-public class GhosttyOrientationTest extends TerminalTestCase {
+public class GhosttyContextTest extends TerminalTestCase {
 
     private static boolean libraryBuilt() {
         return System.getProperty(GhosttyNative.TEST_LIBRARY_DIR_PROPERTY) != null;

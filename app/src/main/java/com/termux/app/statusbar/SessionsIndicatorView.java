@@ -239,7 +239,7 @@ public final class SessionsIndicatorView extends LinearLayout implements TextSca
         int container = resolved.container;
         int stroke = resolved.stroke;
         int label = resolved.label;
-        // barra-de-orientacao: the window pills' resting colours, handed over by the bar beside
+        // context bar: the window pills' resting colours, handed over by the bar beside
         // it (TerminalWindowBar#setPaletteListener), so it reads as one of them rather than a
         // dark card; the rim keeps the place's accent, as the current pill's outline does.
         if (mPillColors != null) {

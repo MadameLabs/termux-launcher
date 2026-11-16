@@ -6,11 +6,11 @@
     <string name="settings_command_box_open_header">Opening</string>
     <string name="settings_command_box_glass_header">Glass</string>
     <string name="settings_command_box_glass_title">Glass in Appearance</string>
-    <string name="settings_command_box_glass_summary">Its own card: frost, opacity, tint, colour, corners, depth, edge, grain and rim. It started as the terminal\'s.</string>
+    <string name="settings_command_box_glass_summary">Its own card: frost, opacity, tint, colour, corners, depth, edge, grain and rim.</string>
     <string name="settings_command_box_text_header">Text</string>
     <string name="settings_command_box_text_colors_title">Text colours</string>
     <string name="settings_command_box_text_size_follows_title">Text size like the terminal</string>
-    <string name="settings_command_box_text_size_follows_summary">Off: the size below</string>
+    <string name="settings_command_box_text_size_follows_summary">Off: use the size below.</string>
     <string name="settings_command_box_text_size_title">Text size</string>
     <string-array name="settings_command_box_text_colors_entries">
         <item>Like the terminal</item>

@@ -1,4 +1,4 @@
-package com.termux.app.orientacao;
+package com.termux.app.contextbar;
 
 import android.app.Application;
 import android.os.Build;
@@ -21,23 +21,23 @@ import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = Build.VERSION_CODES.P, application = Application.class)
-public class OrientationBarViewTest {
+public class ContextBarViewTest {
 
-    private static OrientationBarView view() {
-        return new OrientationBarView(ApplicationProvider.getApplicationContext());
+    private static ContextBarView view() {
+        return new ContextBarView(ApplicationProvider.getApplicationContext());
     }
 
     /** The texts of the visible chips, left to right. */
-    private static List<String> texts(OrientationBarView bar) {
+    private static List<String> texts(ContextBarView bar) {
         List<String> out = new ArrayList<>();
-        for (OrientationBarView.Chip chip : bar.visibleChips()) out.add(chip.text.getText().toString());
+        for (ContextBarView.Chip chip : bar.visibleChips()) out.add(chip.text.getText().toString());
         return out;
     }
 
     @Test
     public void rendersMachinePathChat() {
-        OrientationBarView bar = view();
-        bar.render(new OrientationLine("arthur@arch-pc", "/home/arthur/dev", "barra", null, null));
+        ContextBarView bar = view();
+        bar.render(new ContextLine("arthur@arch-pc", "/home/arthur/dev", "barra", null, null));
         List<String> texts = texts(bar);
         assertEquals(3, texts.size());
         assertEquals("arthur@arch-pc", texts.get(0));
@@ -47,10 +47,10 @@ public class OrientationBarViewTest {
 
     @Test
     public void hidesLimitsWhenNull() {
-        OrientationBarView bar = view();
-        bar.render(new OrientationLine("tlnix", "/data/x", null, null, null));
+        ContextBarView bar = view();
+        bar.render(new ContextLine("tlnix", "/data/x", null, null, null));
         assertEquals(2, bar.visibleChips().size());
-        bar.render(new OrientationLine("tlnix", "/data/x", null, 42, 10));
+        bar.render(new ContextLine("tlnix", "/data/x", null, 42, 10));
         List<String> texts = texts(bar);
         assertEquals(4, texts.size());
         assertTrue(texts.contains("42%"));
@@ -59,27 +59,27 @@ public class OrientationBarViewTest {
 
     @Test
     public void hotChipUsesRed() {
-        OrientationBarView bar = view();
-        bar.render(new OrientationLine("tlnix", null, null, 81, 10));
-        OrientationBarView.Chip fiveHour = null, weekly = null;
-        for (OrientationBarView.Chip chip : bar.visibleChips()) {
+        ContextBarView bar = view();
+        bar.render(new ContextLine("tlnix", null, null, 81, 10));
+        ContextBarView.Chip fiveHour = null, weekly = null;
+        for (ContextBarView.Chip chip : bar.visibleChips()) {
             if ("81%".contentEquals(chip.text.getText())) fiveHour = chip;
             if ("10%".contentEquals(chip.text.getText())) weekly = chip;
         }
-        assertEquals(OrientationBarView.RED, fiveHour.text.getCurrentTextColor());
-        assertNotEquals(OrientationBarView.RED, weekly.text.getCurrentTextColor());
+        assertEquals(ContextBarView.RED, fiveHour.text.getCurrentTextColor());
+        assertNotEquals(ContextBarView.RED, weekly.text.getCurrentTextColor());
         assertEquals(View.VISIBLE, fiveHour.root.getVisibility());
     }
 
     /** In the keys panel the chat stands on a row of its own and the others stay together. */
     @Test
     public void chatRowTakesTheChatChipAlone() {
-        OrientationBarView bar = view();
+        ContextBarView bar = view();
         android.widget.LinearLayout row =
             new android.widget.LinearLayout(ApplicationProvider.getApplicationContext());
         bar.setChatRow(row);
-        bar.setChatRow(row); // idempotent: the orientation tick calls it
-        bar.render(new OrientationLine("tlnix", "/data/x", "a conversa inteira", 42, 10));
+        bar.setChatRow(row); // idempotent: the context bar tick calls it
+        bar.render(new ContextLine("tlnix", "/data/x", "a conversa inteira", 42, 10));
         assertEquals(1, row.getChildCount());
         assertEquals("a conversa inteira",
             ((TextView) ((android.view.ViewGroup) row.getChildAt(0)).getChildAt(1)).getText().toString());

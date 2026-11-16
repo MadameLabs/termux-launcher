@@ -1,12 +1,12 @@
 package com.termux.terminal;
 
 /**
- * What the orientation bar reads from a pane (MadameLabs fork): the user and host of the last OSC 7
+ * What the context bar reads from a pane (MadameLabs fork): the user and host of the last OSC 7
  * that named another machine, its path, and the values a harness sets with iTerm's
  * {@code OSC 1337 ; SetUserVar=name=base64}. None of it may change the local working directory a
  * new pane opens in.
  */
-public class OrientationOscTest extends TerminalTestCase {
+public class ContextOscTest extends TerminalTestCase {
 
     public void testRemoteOsc7KeepsUserHostAndPath() {
         withTerminalSized(5, 3).enterString("\033]7;file:///tmp\007");
@@ -60,16 +60,16 @@ public class OrientationOscTest extends TerminalTestCase {
 
     public void testTheStampMovesOnEveryChange() {
         withTerminalSized(5, 3);
-        long start = mTerminal.getOrientationStamp();
+        long start = mTerminal.getContextStamp();
         enterString("\033]7;file://labs/home/mrlabs\007");
-        long afterHost = mTerminal.getOrientationStamp();
+        long afterHost = mTerminal.getContextStamp();
         assertTrue(afterHost > start);
         enterString("\033]1337;SetUserVar=ml_5h=NDI=\007");
-        long afterVar = mTerminal.getOrientationStamp();
+        long afterVar = mTerminal.getContextStamp();
         assertTrue(afterVar > afterHost);
         enterString("\033]1337;SetUserVar=ml_5h=NDI=\007");
-        assertEquals("the same value again is not a change", afterVar, mTerminal.getOrientationStamp());
+        assertEquals("the same value again is not a change", afterVar, mTerminal.getContextStamp());
         enterString("\033]7;file://localhost/tmp\007");
-        assertTrue(mTerminal.getOrientationStamp() > afterVar);
+        assertTrue(mTerminal.getContextStamp() > afterVar);
     }
 }

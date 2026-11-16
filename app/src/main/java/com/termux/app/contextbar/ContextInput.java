@@ -1,4 +1,4 @@
-package com.termux.app.orientacao;
+package com.termux.app.contextbar;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -6,8 +6,8 @@ import androidx.annotation.Nullable;
 import java.util.Collections;
 import java.util.List;
 
-/** What the orientation bar knows about the focused pane, as read from its terminal and process. */
-public final class OrientationInput {
+/** What the context bar knows about the focused pane, as read from its terminal and process. */
+public final class ContextInput {
 
     /** {@code user@host} of the last OSC 7 from another machine, or null. */
     @Nullable public final String remoteUserHost;
@@ -24,7 +24,7 @@ public final class OrientationInput {
     @Nullable public final String fiveHour;
     @Nullable public final String weekly;
 
-    public OrientationInput(@Nullable String remoteUserHost, @Nullable String remotePath,
+    public ContextInput(@Nullable String remoteUserHost, @Nullable String remotePath,
                             @Nullable String localPath, @Nullable List<String> foregroundCommand,
                             @Nullable String title, boolean agentPresent,
                             @Nullable String fiveHour, @Nullable String weekly) {
@@ -45,7 +45,7 @@ public final class OrientationInput {
     /** MadameLabs fork: the day the weekly limit renews ({@code ml_semana_reset}), raw. */
     @Nullable public final String weeklyReset;
 
-    public OrientationInput(@Nullable String remoteUserHost, @Nullable String remotePath,
+    public ContextInput(@Nullable String remoteUserHost, @Nullable String remotePath,
                             @Nullable String localPath, @Nullable List<String> foregroundCommand,
                             @Nullable String title, boolean agentPresent,
                             @Nullable String fiveHour, @Nullable String weekly,
@@ -54,7 +54,7 @@ public final class OrientationInput {
             fiveHour, weekly, fiveHourReset, null);
     }
 
-    public OrientationInput(@Nullable String remoteUserHost, @Nullable String remotePath,
+    public ContextInput(@Nullable String remoteUserHost, @Nullable String remotePath,
                             @Nullable String localPath, @Nullable List<String> foregroundCommand,
                             @Nullable String title, boolean agentPresent,
                             @Nullable String fiveHour, @Nullable String weekly,

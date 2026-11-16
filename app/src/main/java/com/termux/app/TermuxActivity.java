@@ -2610,7 +2610,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     @Override
     public void onResume() {
         super.onResume();
-        if (mOrientationBar != null) mOrientationBar.start(); // barra-de-orientacao
+        if (mContextBar != null) mContextBar.start(); // context bar
         syncCommandBoxPopupMode(); // MadameLabs fork: the toggle may have moved in Settings
         syncChipRadius();
         mHomePress.onResume();
@@ -2985,7 +2985,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     @Override
     protected void onPause() {
-        if (mOrientationBar != null) mOrientationBar.stop(); // barra-de-orientacao
+        if (mContextBar != null) mContextBar.stop(); // context bar
         mReturnHold.onPaused();
         // A landing still waiting for its post lands before the screen goes.
         flushLandedFrameSettle();
@@ -12522,7 +12522,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mInAppKeyboardShiftLocked = false;
             mInAppKeyboard.onConfigurationChanged(newConfig);
         }
-        // Every open surface measured the old orientation's geometry. The palette alone needs a
+        // Every open surface measured the old context bar's geometry. The palette alone needs a
         // refresh pass afterwards; a sheet's glass is built per show(), so the next one already
         // picks up the new configuration.
         mOverlays.closeAll(com.termux.app.chrome.OverlayRegistry.CloseReason.ROTATION);
@@ -13306,7 +13306,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     /**
      * The pinned apps row is a per-orientation placement, not a switch: it is on while this
-     * orientation's layout stands it somewhere. The older global switch only ever seeded that
+     * context bar's layout stands it somewhere. The older global switch only ever seeded that
      * layout, and nothing writes it any more — reading it here kept the catalogue warming, the
      * package scans running and the icon caches filling under a terminal-only install whose row
      * was hidden everywhere.
@@ -16710,7 +16710,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void setTerminalToolbarView(Bundle savedInstanceState) {
-        setUpOrientationBar(); // barra-de-orientacao
+        setUpContextBar(); // context bar
         rebuildExtraKeysPageClients();
         final ViewPager terminalToolbarViewPager = getTerminalToolbarViewPager();
         ViewGroup.LayoutParams layoutParams = terminalToolbarViewPager.getLayoutParams();
@@ -16727,19 +16727,19 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mChrome.requestSync(ChromeRenderer.SCOPE_ACCESSORY_RENDER);
     }
 
-    // barra-de-orientacao (MadameLabs fork): the chips in the status bar's clock cell and what
+    // context bar (MadameLabs fork): the chips in the status bar's clock cell and what
     // they read.
 
-    @Nullable private com.termux.app.orientacao.OrientationBarController mOrientationBar;
+    @Nullable private com.termux.app.contextbar.ContextBarController mContextBar;
 
-    private void setUpOrientationBar() {
-        if (mOrientationBar != null) return;
-        bindSessionsIndicatorToPills();
-        com.termux.app.orientacao.OrientationBarView view = findViewById(R.id.orientation_bar);
+    private void setUpContextBar() {
+        if (mContextBar != null) return;
+        bindSessionsIndicatorToWindowChips();
+        com.termux.app.contextbar.ContextBarView view = findViewById(R.id.context_bar);
         if (view == null) return;
-        mOrientationBar = new com.termux.app.orientacao.OrientationBarController(view,
-            findViewById(R.id.orientation_bar_dock),
-            new com.termux.app.orientacao.OrientationBarController.Source() {
+        mContextBar = new com.termux.app.contextbar.ContextBarController(view,
+            findViewById(R.id.context_bar_dock),
+            new com.termux.app.contextbar.ContextBarController.Source() {
                 @Nullable @Override public TerminalSession focusedSession() {
                     return getCurrentSession();
                 }
@@ -16755,43 +16755,36 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 @Override public void requestForegroundRefresh() {
                     requestSessionBrowserForegroundRefresh();
                 }
-                @Nullable @Override public String foregroundCwd(int shellPid) {
-                    // MadameLabs fork. The terminal's foreground group (tpgid) is the program in
-                    // front. Under TLNix's proot every process's kernel cwd stays where proot
-                    // started (home) — proot keeps the real one virtually — so the folder comes
-                    // from the program's PWD, which it inherited from the shell that ran it. A
-                    // shell in front, at its prompt, answers with OSC 7 instead (null here).
-                    int pid = terminalForegroundPid(shellPid);
-                    if (isShellProcess(pid)) return null;
-                    return environPwd(pid);
+                @Override public long tickMs() {
+                    return statsInterval(com.termux.app.contextbar.ContextBarController.TICK_MS);
                 }
                 @Nullable @Override public android.graphics.Typeface terminalTypeface() {
                     TerminalView view = getTerminalView();
                     return view == null ? null : view.getTerminalTypeface();
                 }
                 @Override public boolean chipsInRow() {
-                    return mPreferences != null && mPreferences.isOrientationChipsInRow();
+                    return mPreferences != null && mPreferences.isContextChipsInRow();
                 }
                 @Override public void chatRowShown(boolean shown) {
                     if (shown == mChatRowShown) return;
                     mChatRowShown = shown;
-                    View row = findViewById(R.id.orientation_dock_chat_scroll);
+                    View row = findViewById(R.id.context_dock_chat_scroll);
                     if (row != null) row.setVisibility(shown ? View.VISIBLE : View.GONE);
                     mKeyboardGeometry.requestGeometrySync();
                 }
                 @Override public void allowChipsInSlot(boolean allowed) {
                     View slot = findViewById(R.id.terminal_top_widget_area);
                     if (slot instanceof com.termux.app.statusbar.TopPaneWidgetSlot)
-                        ((com.termux.app.statusbar.TopPaneWidgetSlot) slot).setOrientationAllowed(allowed);
+                        ((com.termux.app.statusbar.TopPaneWidgetSlot) slot).setContextBarAllowed(allowed);
                     syncChipsOnlySlot();
-                    syncPillsDock();
+                    syncPlaceStripDock();
                     syncCommandBoxPopupMode();
                 }
             });
     }
 
-    /** MadameLabs fork: the sessions indicator wears the window pills' resting colours. */
-    private void bindSessionsIndicatorToPills() {
+    /** MadameLabs fork: the sessions indicator wears the window chips' resting colours. */
+    private void bindSessionsIndicatorToWindowChips() {
         com.termux.app.terminal.TerminalWindowBar windowBar = findViewById(R.id.terminal_window_bar);
         com.termux.app.statusbar.SessionsIndicatorView sessions =
             findViewById(R.id.terminal_sessions_indicator);
@@ -16800,62 +16793,33 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 windowBar.restingLabelColor(), windowBar.selectedStrokeColor()));
     }
 
-    // barra-de-orientacao (MadameLabs fork): "Chips and pills in the keys panel".
+    // context bar (MadameLabs fork): "Chips and pills in the keys panel".
 
     /** MadameLabs fork: whether the chat's own row shows; gone while there is no name. */
     private boolean mChatRowShown = true;
 
-    /** Rows the keys panel gains above the keys while the toggle is on: the chips and the pills. */
-    private static final float ORIENTATION_DOCK_ROW_DP = 26f;
+    /** Rows the keys panel gains above the keys while the toggle is on: the context chips and the window chips. */
+    private static final float CONTEXT_DOCK_ROW_DP = 26f;
 
-    /** Where the place strip (sessions indicator and window pills) stood in the status row. */
-    @Nullable private ViewGroup mPillsHomeParent;
-    private int mPillsHomeIndex = -1;
-    @Nullable private ViewGroup.LayoutParams mPillsHomeParams;
-    private boolean mPillsDocked;
+    private final com.termux.app.contextbar.PlaceStripDock mPlaceStripDock =
+        new com.termux.app.contextbar.PlaceStripDock();
 
-    /** Whether the pills and chips stand in the keys panel and the status bar is put away. */
-    private boolean pillsDocked() {
-        return mPreferences != null && mPreferences.isOrientationChipsInRow();
+    /** Whether the window chips and context chips stand in the keys panel and the status bar is put away. */
+    private boolean placeStripDocked() {
+        return mPreferences != null && mPreferences.isContextChipsInRow();
     }
 
-    /**
-     * Moves the place strip into the keys panel or back to the status row, as the toggle says,
-     * and puts the status bar away or brings it back. One strip, moved rather than rebuilt, so
-     * everything bound to it by id (the pills, their reveal, the sessions indicator) follows.
-     * Cheap and idempotent: the orientation tick calls it.
-     */
-    private void syncPillsDock() {
-        boolean docked = pillsDocked();
+    /** Moves the place strip into the keys panel or back, as the toggle says (PlaceStripDock). */
+    private void syncPlaceStripDock() {
+        boolean docked = placeStripDocked();
         View strip = findViewById(R.id.terminal_status_place_content);
-        ViewGroup dockSlot = findViewById(R.id.orientation_dock_pills);
-        View dock = findViewById(R.id.orientation_dock);
+        ViewGroup dockSlot = findViewById(R.id.context_dock_pills);
+        View dock = findViewById(R.id.context_dock);
         if (strip == null || dockSlot == null || dock == null) return;
-        if (docked == mPillsDocked && (strip.getParent() == dockSlot) == docked) return;
-        mPillsDocked = docked;
-        ViewGroup current = (ViewGroup) strip.getParent();
-        if (docked) {
-            if (current != dockSlot) {
-                if (current != null) {
-                    mPillsHomeParent = current;
-                    mPillsHomeIndex = current.indexOfChild(strip);
-                    mPillsHomeParams = strip.getLayoutParams();
-                    current.removeView(strip);
-                }
-                strip.setTranslationX(0f);
-                strip.setTranslationY(0f);
-                dockSlot.addView(strip, new android.widget.FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            }
-        } else if (current == dockSlot && mPillsHomeParent != null) {
-            dockSlot.removeView(strip);
-            int index = Math.min(Math.max(0, mPillsHomeIndex), mPillsHomeParent.getChildCount());
-            if (mPillsHomeParams != null) mPillsHomeParent.addView(strip, index, mPillsHomeParams);
-            else mPillsHomeParent.addView(strip, index);
-        }
+        if (!mPlaceStripDock.apply(docked, strip, dockSlot)) return;
         dock.setVisibility(docked ? View.VISIBLE : View.GONE);
-        com.termux.app.orientacao.OrientationBarView chips = findViewById(R.id.orientation_bar_dock);
-        ViewGroup chatRow = findViewById(R.id.orientation_dock_chat);
+        com.termux.app.contextbar.ContextBarView chips = findViewById(R.id.context_bar_dock);
+        ViewGroup chatRow = findViewById(R.id.context_dock_chat);
         if (chips != null && chatRow != null) chips.setChatRow(chatRow);
         applyStatusBarEdge(arrangement().layout());
         refreshTerminalWindowBar();
@@ -16863,17 +16827,17 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /**
-     * The dock rows' height for this pass: the pills, the chips and the chat's own row, while the
+     * The dock rows' height for this pass: the window chips, the context chips and the chat's own row, while the
      * keys show and the toggle is on.
      */
-    private int orientationDockHeightPx(int toolbarHeightPx) {
-        return toolbarHeightPx > 0 && pillsDocked()
-            ? (mChatRowShown ? 3 : 2) * Math.round(dpToPx(ORIENTATION_DOCK_ROW_DP)) : 0;
+    private int contextDockHeightPx(int toolbarHeightPx) {
+        return toolbarHeightPx > 0 && placeStripDocked()
+            ? (mChatRowShown ? 3 : 2) * Math.round(dpToPx(CONTEXT_DOCK_ROW_DP)) : 0;
     }
 
     /** MadameLabs fork: the dock rows' height, gone at 0; true when it changed. */
-    private boolean applyOrientationDockHeight(int heightPx) {
-        View dock = findViewById(R.id.orientation_dock);
+    private boolean applyContextDockHeight(int heightPx) {
+        View dock = findViewById(R.id.context_dock);
         if (dock == null) return false;
         ViewGroup.LayoutParams params = dock.getLayoutParams();
         boolean changed = false;
@@ -16896,58 +16860,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      */
     private void syncChipsOnlySlot() {
         boolean chipsOnly = !isStatusClockShown()
-            && (mPreferences == null || !mPreferences.isOrientationChipsInRow());
+            && (mPreferences == null || !mPreferences.isContextChipsInRow());
         if (!com.termux.app.statusbar.StatusBarEdgeGeometry.setChipsOnlySlot(chipsOnly)) return;
         if (findViewById(R.id.terminal_window_bar_host) == null) return;
         setTopStatusBarCollapsed(isStatusBarCompact(), false, 0f);
     }
 
-    /**
-     * MadameLabs fork: the leader of the terminal's foreground process group, from the tpgid field
-     * of {@code /proc/<pid>/stat}, or {@code pid} itself when it cannot be read. On TLNix the
-     * session's own process is proot, standing in home, so its cwd is never the shell's folder.
-     */
-    static int terminalForegroundPid(int pid) {
-        try {
-            String stat = new String(java.nio.file.Files.readAllBytes(
-                java.nio.file.Paths.get("/proc/" + pid + "/stat")));
-            // comm may hold spaces and parentheses: the fields start after the last ')'.
-            String[] fields = stat.substring(stat.lastIndexOf(')') + 2).split(" ");
-            int tpgid = Integer.parseInt(fields[5]); // state ppid pgrp session tty_nr tpgid
-            return tpgid > 0 ? tpgid : pid;
-        } catch (Exception e) {
-            return pid;
-        }
-    }
-
-    /** MadameLabs fork: whether {@code pid} is a shell, by its {@code /proc/<pid>/comm}. */
-    static boolean isShellProcess(int pid) {
-        try {
-            String comm = new String(java.nio.file.Files.readAllBytes(
-                java.nio.file.Paths.get("/proc/" + pid + "/comm"))).trim();
-            return comm.equals("zsh") || comm.equals("bash") || comm.equals("sh")
-                || comm.equals("fish") || comm.equals("dash") || comm.equals("proot-static")
-                || comm.equals("proot");
-        } catch (Exception e) {
-            return true; // unknown: let the shell's own OSC 7 answer
-        }
-    }
-
-    /** MadameLabs fork: the PWD in {@code pid}'s environment, or null. */
-    @Nullable
-    static String environPwd(int pid) {
-        try {
-            byte[] env = java.nio.file.Files.readAllBytes(
-                java.nio.file.Paths.get("/proc/" + pid + "/environ"));
-            for (String entry : new String(env).split("\0")) {
-                if (entry.startsWith("PWD=") && entry.length() > 4) return entry.substring(4);
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
-    }
-
-    // MadameLabs fork: the command box as a popup (CommandBoxPopup), "Command box as a popup".
+    // MadameLabs fork: the floating command box (CommandBoxPopup).
 
     @Nullable private com.termux.app.terminal.io.CommandBoxPopup mCommandBoxPopup;
     private boolean mCommandBoxPopupApplied;
@@ -18576,7 +18495,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void doSyncPlaceLayout() {
-        // The dock's height, the keyboard's height and its chin are the orientation's, so a turn
+        // The dock's height, the keyboard's height and its chin are the context bar's, so a turn
         // of the screen — or a grip dragged in the Layout editor — has to re-read them. The look
         // itself is every place's, so nothing else here depends on where the wall stands.
         Trace.beginSection("Place.sizes");
@@ -18819,7 +18738,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (!(host instanceof ViewGroup)) return;
         // Put away in the Layout editor: the bar and its fold go, and the content takes the band.
         // MadameLabs fork: also while the pills and chips stand in the keys panel.
-        if (layout.slot(Element.STATUS).hidden || pillsDocked()) {
+        if (layout.slot(Element.STATUS).hidden || placeStripDocked()) {
             if (mDockRows.statusBarShown()) {
                 cancelTopStatusBarAnimator();
                 finishStatusBarTerminalResize(endTopStatusBarDrag(), true);
@@ -19015,9 +18934,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             Math.round(mTerminalToolbarDefaultHeight), 1,
             mProperties == null ? 1f : mProperties.getTerminalToolbarHeightScaleFactor()) : 0;
         toolbarHeightChanged |= applyCommandRowHeight(commandRowPx);
-        // barra-de-orientacao: the chips and pills rows above the keys, when docked there.
-        int dockRowsPx = orientationDockHeightPx(toolbarHeightPx);
-        toolbarHeightChanged |= applyOrientationDockHeight(dockRowsPx);
+        // context bar: the chips and pills rows above the keys, when docked there.
+        int dockRowsPx = contextDockHeightPx(toolbarHeightPx);
+        toolbarHeightChanged |= applyContextDockHeight(dockRowsPx);
         toolbarHeightPx += commandRowPx + dockRowsPx;
 
         // The whole bottom stack from one snapshot (Stack layout): the squeeze is worked out there
@@ -19439,8 +19358,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         moved |= updateViewHorizontalMargins(R.id.apps_bar_az_row, contentInset);
         moved |= updateViewHorizontalMargins(R.id.terminal_toolbar_view_pager, extraKeysInset);
         moved |= updateViewHorizontalMargins(R.id.terminal_toolbar_command_row, extraKeysInset);
-        moved |= updateViewHorizontalMargins(R.id.orientation_dock_scroll, extraKeysInset); // barra-de-orientacao: the chips alone
-        moved |= updateViewHorizontalMargins(R.id.orientation_dock_chat_scroll, extraKeysInset);
+        moved |= updateViewHorizontalMargins(R.id.context_dock_scroll, extraKeysInset); // context bar: the chips alone
+        moved |= updateViewHorizontalMargins(R.id.context_dock_chat_scroll, extraKeysInset);
         moved |= updateViewPadding(R.id.apps_bar_viewpager, 0, appsTopPadding, 0, appsBottomPadding);
         moved |= updateViewHorizontalMargins(R.id.apps_bar_az_fx_underlay, surfaceInset);
         moved |= updateViewHorizontalMargins(R.id.apps_bar_az_fx_overlay, surfaceInset);
@@ -24476,7 +24395,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private void onWindowForegroundResolved() {
         refreshTerminalWindowBar();
-        if (mOrientationBar != null) mOrientationBar.onRefresh(); // barra-de-orientacao
+        if (mContextBar != null) mContextBar.onRefresh(); // context bar
         refreshSessionsDrawer();
         syncBackgroundProcessStack();
     }
@@ -33070,7 +32989,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /**
-     * The pad's keyboard mode button shows this orientation's keyboard mode, and is there only
+     * The pad's keyboard mode button shows this context bar's keyboard mode, and is there only
      * where the mode decides anything: over a floating keyboard it is not.
      */
     private void syncDisplayTouchpadModeSwitch(
@@ -33082,7 +33001,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /**
-     * The pad's keyboard mode button: this orientation's keyboard mode flips between Overlay and
+     * The pad's keyboard mode button: this context bar's keyboard mode flips between Overlay and
      * Resize, saved where the Layout editor reads it. The pad stands in the keyboard's frame, so
      * the one geometry pass that follows floats it over the display or gives it the display's
      * room, as it would the keyboard. The display holds its size over that pass and takes the new
@@ -34030,7 +33949,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         applyWallStripClockFace(mWallStripRow);
         boolean visible = isSplitPanesEnabled()
             && !arrangement().layout().slot(Element.STATUS).hidden
-            && !pillsDocked(); // barra-de-orientacao: the bar is put away while docked
+            && !placeStripDocked(); // context bar: the bar is put away while docked
         host.setVisibility(visible ? View.VISIBLE : View.GONE);
         // The Assistant page wears the status bar alone: no window chips (ADR 0022 section 2).
         int chips = com.termux.app.wall.PaneWallPolicy.showsWindowChips(mLastWallPage)
@@ -34040,7 +33959,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (!visible) {
             // With the bar put away the Wall strip's tiles still read
             // the same windows, on Home as on a window.
-            if (pillsDocked() || (isWidgetsPageShowing() ? homeWallStrip()
+            if (placeStripDocked() || (isWidgetsPageShowing() ? homeWallStrip()
                 : wallStripOn(mLastWallPage)))
                 syncWindowBarItems(bar);
             applyTerminalSurfaceAppearance();
@@ -34070,7 +33989,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             ((com.termux.app.statusbar.TopPaneWidgetSlot) slotView).setClockShown(
                 isStatusClockShown());
         }
-        syncChipsOnlySlot(); // barra-de-orientacao
+        syncChipsOnlySlot(); // context bar
         com.termux.app.statusbar.StatusBarStackedClockView stackedClock =
             findViewById(R.id.terminal_status_column_clock);
         if (stackedClock != null && mPreferences != null) {

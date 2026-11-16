@@ -77,13 +77,13 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
     private final Rect mMediaBounds = new Rect();
 
     @Nullable private TerminalClockWidget mClock;
-    /** barra-de-orientacao (MadameLabs fork): the chips that take the clock's cell while it is off. */
-    @Nullable private View mOrientation;
-    /** Off while the chips stand in the status row instead (Orientation chips in the pills row). */
-    private boolean mOrientationAllowed = true;
-    private final Rect mOrientationBounds = new Rect();
+    /** context bar (MadameLabs fork): the chips that take the clock's cell while it is off. */
+    @Nullable private View mContextBar;
+    /** Off while the chips stand in the status row instead (Context chips in the pills row). */
+    private boolean mContextBarAllowed = true;
+    private final Rect mContextBarBounds = new Rect();
     /** The run the chips may take, from the last measure: what the controller fits the line to. */
-    private int mOrientationRoomPx;
+    private int mContextBarRoomPx;
     @Nullable private PinnedNotificationsView mNotifications;
     @Nullable private MediaWidgetView mMedia;
     @Nullable private PinnedNotificationIconCache mIcons;
@@ -152,8 +152,8 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
         super.onFinishInflate();
         mClock = findViewById(R.id.terminal_clock_widget);
         if (mClock != null && !mClockShown) mClock.setVisibility(GONE);
-        mOrientation = findViewById(R.id.orientation_bar); // barra-de-orientacao
-        applyOrientationVisibility();
+        mContextBar = findViewById(R.id.context_bar); // context bar
+        applyContextBarVisibility();
         mNotifications = findViewById(R.id.terminal_pinned_notifications);
         mMedia = findViewById(R.id.terminal_media_widget);
         mIcons = new PinnedNotificationIconCache(getContext());
@@ -246,7 +246,7 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
         if (mClockShown == shown) return;
         mClockShown = shown;
         if (mClock != null) mClock.setVisibility(shown ? VISIBLE : GONE);
-        applyOrientationVisibility(); // barra-de-orientacao
+        applyContextBarVisibility(); // context bar
         requestLayout();
         invalidate();
     }
@@ -415,22 +415,22 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
             int cap = Math.max(Math.round(available * .55f), available - sideMin - gap);
             cap = Math.max(0, cap);
             mClock.setFitBudget(cap, heightBudget, mClockShared);
-            boolean orientation = orientationShown(); // barra-de-orientacao: the chips' run
+            boolean contextBar = contextBarShown(); // context bar: the chips' run
             int clockWidth = mClockShown ? Math.min(cap,
                 (int) Math.ceil(mClock.fitWidthPx(cap, heightBudget, mClockShared)))
-                : orientation ? Math.min(cap, orientationWidth(cap, height)) : 0;
+                : contextBar ? Math.min(cap, contextBarWidth(cap, height)) : 0;
             row = TopPaneSlotRow.shared(width, contentStart, gutter,
-                mClockShown || orientation ? gap : 0, clockWidth, mClockAlignment);
+                mClockShown || contextBar ? gap : 0, clockWidth, mClockAlignment);
         }
-        // barra-de-orientacao: alone the chips have the whole row; shared, the clock's cap.
-        mOrientationRoomPx = mMode == TopPaneSlotMode.CLOCK_ONLY ? row.clockWidth()
+        // context bar: alone the chips have the whole row; shared, the clock's cap.
+        mContextBarRoomPx = mMode == TopPaneSlotMode.CLOCK_ONLY ? row.clockWidth()
             : Math.max(Math.round(available * .55f), available - Math.round(dp(SIDE_MIN_DP))
                 - gap);
         mClock.measure(MeasureSpec.makeMeasureSpec(row.clockWidth(), MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(clockHeight, MeasureSpec.EXACTLY));
         mClockBounds.set(row.clockStart, (height - clockHeight) / 2,
             row.clockEnd, (height - clockHeight) / 2 + clockHeight);
-        measureOrientation(row.clockStart, row.clockEnd, height); // barra-de-orientacao
+        measureContextBar(row.clockStart, row.clockEnd, height); // context bar
 
         mNotificationBounds.setEmpty();
         mMediaBounds.setEmpty();
@@ -476,45 +476,45 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
         }
     }
 
-    // barra-de-orientacao (MadameLabs fork): the chips stand where the clock would, centred.
+    // context bar (MadameLabs fork): the chips stand where the clock would, centred.
 
     /** Whether the chips may take the clock's cell; false while they stand in the status row. */
-    public void setOrientationAllowed(boolean allowed) {
-        if (mOrientationAllowed == allowed) return;
-        mOrientationAllowed = allowed;
-        applyOrientationVisibility();
+    public void setContextBarAllowed(boolean allowed) {
+        if (mContextBarAllowed == allowed) return;
+        mContextBarAllowed = allowed;
+        applyContextBarVisibility();
         requestLayout();
     }
 
-    private void applyOrientationVisibility() {
-        if (mOrientation != null)
-            mOrientation.setVisibility(!mClockShown && mOrientationAllowed ? VISIBLE : GONE);
+    private void applyContextBarVisibility() {
+        if (mContextBar != null)
+            mContextBar.setVisibility(!mClockShown && mContextBarAllowed ? VISIBLE : GONE);
     }
 
-    /** barra-de-orientacao: the width the chips may take, 0 before the first measure. */
-    public int orientationRoomPx() {
-        return mOrientationRoomPx;
+    /** context bar: the width the chips may take, 0 before the first measure. */
+    public int contextBarRoomPx() {
+        return mContextBarRoomPx;
     }
 
-    private boolean orientationShown() {
-        return !mClockShown && mOrientation != null && mOrientation.getVisibility() != GONE;
+    private boolean contextBarShown() {
+        return !mClockShown && mContextBar != null && mContextBar.getVisibility() != GONE;
     }
 
     /** The chips' own width, at most {@code cap}. */
-    private int orientationWidth(int cap, int height) {
-        mOrientation.measure(MeasureSpec.makeMeasureSpec(Math.max(0, cap), MeasureSpec.AT_MOST),
+    private int contextBarWidth(int cap, int height) {
+        mContextBar.measure(MeasureSpec.makeMeasureSpec(Math.max(0, cap), MeasureSpec.AT_MOST),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
-        return mOrientation.getMeasuredWidth();
+        return mContextBar.getMeasuredWidth();
     }
 
-    private void measureOrientation(int start, int end, int height) {
-        mOrientationBounds.setEmpty();
-        if (!orientationShown() || end <= start) return;
-        mOrientation.measure(MeasureSpec.makeMeasureSpec(end - start, MeasureSpec.EXACTLY),
+    private void measureContextBar(int start, int end, int height) {
+        mContextBarBounds.setEmpty();
+        if (!contextBarShown() || end <= start) return;
+        mContextBar.measure(MeasureSpec.makeMeasureSpec(end - start, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
-        int h = mOrientation.getMeasuredHeight();
+        int h = mContextBar.getMeasuredHeight();
         int top = (height - h) / 2;
-        mOrientationBounds.set(start, top, end, top + h);
+        mContextBarBounds.set(start, top, end, top + h);
     }
 
     private void measureExact(@NonNull View view, @NonNull Rect bounds) {
@@ -536,9 +536,9 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
                 mHomeAnchorListener.onHomeAnchor(centerY, size);
             }
         }
-        if (mOrientation != null && !mOrientationBounds.isEmpty()) { // barra-de-orientacao
-            mOrientation.layout(mOrientationBounds.left, mOrientationBounds.top,
-                mOrientationBounds.right, mOrientationBounds.bottom);
+        if (mContextBar != null && !mContextBarBounds.isEmpty()) { // context bar
+            mContextBar.layout(mContextBarBounds.left, mContextBarBounds.top,
+                mContextBarBounds.right, mContextBarBounds.bottom);
         }
         if (mNotifications != null && !mNotificationBounds.isEmpty()) {
             mNotifications.layout(mNotificationBounds.left, mNotificationBounds.top,

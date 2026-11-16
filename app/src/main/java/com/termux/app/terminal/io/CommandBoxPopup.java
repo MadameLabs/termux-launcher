@@ -272,13 +272,6 @@ public final class CommandBoxPopup {
         mRadiusPx = style == null ? dp(14)
             : com.termux.app.terminal.PaneGlass.radiusPx(style, mDensity);
         boolean slab = com.termux.app.terminal.PaneGlass.apply(style, frame, glass, mRadiusPx);
-        // CBX-DBG temporario (nao vai para a main).
-        android.util.Log.i("CBX-DBG", "applyStyle style=" + (style == null ? "null" : style.getClass().getSimpleName())
-            + " active=" + (style != null && style.isPaneGlassActive())
-            + " frame=" + (style == null ? null : style.paneGlassBlurFrame())
-            + " slab=" + slab + " glassVis=" + glass.getVisibility()
-            + " size=" + frame.getWidth() + "x" + frame.getHeight()
-            + " glassSize=" + glass.getWidth() + "x" + glass.getHeight());
         // Glass off: a solid card, as the assistant page falls back to.
         if (slab) {
             frame.setBackground(null);
