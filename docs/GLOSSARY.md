@@ -63,6 +63,20 @@ status bar are one each across both halves and stay put while the wall moves (de
 replacing the 2026-10-19 Home without a launcher status bar).
 _Avoid_: UI (too wide), decoration
 
+**Command box** (MadameLabs fork):
+A text field for composing a command before it reaches the focused session: a row under the
+extra keys, or a floating card moved and resized by hand, opened by the **Toggle command box** key
+(`terminal.toggle_command_box`). It has its own glass card in Appearance. Guide:
+`docs/en/Context_Bar_And_Command_Box.md`.
+_Avoid_: command row (the row form's code name), caixa, input popup
+
+**Context chips** (MadameLabs fork):
+The chips that say where the focused pane is: machine, folder, and, while a coding agent runs,
+its chat and usage limits. They stand in the status bar's clock cell while the clock is off, or
+above the extra keys beside the **window chips** (the status bar put away). Fed by OSC 7 and
+`SetUserVar` (`ml_chat`, `ml_5h`, `ml_semana` and their `_reset`). Code: `app/contextbar`.
+_Avoid_: orientation bar (**Orientation** is portrait or landscape), barra de orientação, pills
+
 **Crossing**:
 One slide of the wall between Home and the Workspace, from the first frame the wall moves to the
 frame it lands. During a crossing the dock morphs from the leaving half's **Dress** to the arriving
@@ -214,6 +228,12 @@ _Avoid_: send, key-down
 What the shell writes back for a committed key, drawn in the terminal; the typed character appearing
 is the echo, not the key press.
 _Avoid_: local echo (the app never draws a character before the shell sends it)
+
+**Full QWERTY layer** (MadameLabs fork):
+A pad of the in-app keyboard with a desktop keyboard's five rows: number row, every punctuation
+key on its own, Tab, Esc and the arrows. Reached by `abc+` (the Alt key's down-left swipe),
+left by the same swipe (`ABC`). A pad like the numeric one, never in the layout ring.
+_Avoid_: PC layout, full keyboard
 
 **Layer**, **open layer**:
 Launcher UI that opens over a page and closes again: the app drawer, the command palette, a sheet,
