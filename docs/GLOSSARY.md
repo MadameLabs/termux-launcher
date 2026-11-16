@@ -29,8 +29,8 @@ in, exactly as the **border drag** does: on a terminal **window** it pages the w
 windows, the display window among them, and from the first window back to the last **Home page**);
 on a **Home float** it pages Home. Clearly sideways means at least 1.5 times as far across as up or
 down at the touch slop; anything steeper stays the terminal's scroll. The terminal keeps the swipe
-while it is selecting text, a program is tracking the mouse or asked for touch reports, or mouse
-mode is on; taps, the long press, vertical scrolls and pinches are always the terminal's. Any pane
+while it is selecting text or mouse mode is on (in this fork a program tracking the mouse or asking
+for touch reports no longer keeps it: Claude Code tracks the mouse); taps, the long press, vertical scrolls and pinches are always the terminal's. Any pane
 of a split pages the row, never between panes. Not on the display window's picture. On by default:
 Settings › Home › Gestures › Swipe on the terminal to switch windows (the Home float's
 is always on). One rule, `TerminalBodySwipe`.
