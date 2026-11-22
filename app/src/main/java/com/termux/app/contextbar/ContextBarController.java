@@ -6,9 +6,15 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.app.contextbar.herdr.HerdrClient;
+import com.termux.app.contextbar.herdr.HerdrPane;
+import com.termux.app.contextbar.herdr.HerdrSession;
+import com.termux.shared.termux.TermuxConstants;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 
+import java.io.File;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -76,6 +82,14 @@ public final class ContextBarController {
     @Nullable private String mFolderPath;
     private int mFolderPid = -1;
     private boolean mFolderInFlight;
+    /**
+     * The focused pane of the herdr server the focused pane shows, for {@link #mHerdrPid}; herdr
+     * keeps its panes' OSC 7, title and user variables to itself, so they are asked of its socket.
+     * Written on the main thread only.
+     */
+    @Nullable private HerdrPane mHerdrPane;
+    private int mHerdrPid = -1;
+    private boolean mHerdrInFlight;
 
     private final Runnable mTick = new Runnable() {
         @Override public void run() {
@@ -85,6 +99,7 @@ public final class ContextBarController {
             if (isShowing()) {
                 mSource.requestForegroundRefresh();
                 requestFolder();
+                requestHerdr();
             }
             onRefresh();
             mHandler.postDelayed(this, Math.max(TICK_MS, mSource.tickMs()));
@@ -130,6 +145,48 @@ public final class ContextBarController {
                 if (changed && mRunning) onRefresh();
             });
         });
+    }
+
+    /**
+     * When the focused pane shows a herdr client, asks that server for its focused pane on the
+     * reader thread, one read at a time.
+     */
+    private void requestHerdr() {
+        TerminalSession session = mSource.focusedSession();
+        int pid = session == null ? -1 : session.getPid();
+        if (pid <= 0 || mHerdrInFlight) return;
+        String name = HerdrSession.sessionOf(foreground(pid));
+        File socket = name == null ? null : HerdrSession.socket(TermuxConstants.TERMUX_HOME_DIR, name);
+        if (socket == null) {
+            mHerdrPane = null;
+            mHerdrPid = -1;
+            return;
+        }
+        mHerdrInFlight = true;
+        READER.execute(() -> {
+            HerdrPane pane = HerdrClient.focused(socket);
+            mHandler.post(() -> {
+                mHerdrInFlight = false;
+                mHerdrPid = pid;
+                mHerdrPane = pane;
+                if (mRunning) onRefresh();
+            });
+        });
+    }
+
+    @NonNull
+    private List<String> foreground(int pid) {
+        List<String> argv = mSource.foregroundCommand(pid);
+        return argv == null ? Collections.<String>emptyList() : argv;
+    }
+
+    /** What the bar shows for a herdr client: the server's focused pane, not herdr itself. */
+    @NonNull
+    static ContextInput herdrInput(@NonNull HerdrPane pane, @NonNull List<String> foreground) {
+        return new ContextInput(null, null, pane.cwd, foreground,
+            chatName(pane.token(VAR_CHAT), pane.title), pane.agent,
+            pane.token(VAR_FIVE_HOUR), pane.token(VAR_WEEKLY),
+            pane.token(VAR_FIVE_HOUR_RESET), pane.token(VAR_WEEKLY_RESET));
     }
 
     /** Redraws now, for a focus change or a resolved foreground. */
@@ -178,6 +235,10 @@ public final class ContextBarController {
             return new ContextInput(null, null, null, null, null, false, null, null);
         }
         int pid = session.getPid();
+        List<String> foreground = foreground(pid);
+        if (mHerdrPane != null && mHerdrPid == pid && HerdrSession.sessionOf(foreground) != null) {
+            return herdrInput(mHerdrPane, foreground);
+        }
         // The foreground process's own folder first: a `cd` inside a subshell or an agent never
         // reaches the shell's prompt, so the shell's last OSC 7 would be stale.
         String cwd = pid == mFolderPid ? mFolderPath : null;
