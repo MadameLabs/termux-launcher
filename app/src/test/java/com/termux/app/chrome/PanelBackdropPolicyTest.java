@@ -3,9 +3,11 @@ package com.termux.app.chrome;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.termux.app.chrome.PanelBackdropPolicy.Kind;
+import com.termux.app.glass.GlassKind;
 
 import org.junit.Test;
 
@@ -15,19 +17,33 @@ public class PanelBackdropPolicyTest {
 
     private static final int S = 31;
 
-    @Test public void liveOnlyWithTheSwitchInTheLaunchersWindowAndASlotFree() {
-        assertEquals(Kind.LIVE, PanelBackdropPolicy.kind(S, true, true, true, true));
-        assertEquals(Kind.SNAPSHOT, PanelBackdropPolicy.kind(S, true, false, true, true));
+    @Test public void theLayeredGlassIsLiveOrTheStoredFrameNeverASnapshot() {
+        assertTrue(PanelBackdropPolicy.layered(S, true));
+        // A popup menu is a window of its own, and below Android 12 nothing is Live.
+        assertFalse(PanelBackdropPolicy.layered(S, false));
+        assertFalse(PanelBackdropPolicy.layered(S - 1, true));
+        assertEquals(Kind.LIVE, PanelBackdropPolicy.layeredKind(true, true));
+        // Not granted (Live off, memory short or no slot free), or no blur to draw the layers with:
+        // the stored frame.
+        assertEquals(Kind.STORED, PanelBackdropPolicy.layeredKind(false, true));
+        assertEquals(Kind.STORED, PanelBackdropPolicy.layeredKind(true, false));
+    }
+
+    @Test public void aPanelAsksForLiveOnlyOnTheGpuInTheLaunchersWindow() {
+        assertEquals(GlassKind.LIVE, PanelBackdropPolicy.wants(S, true, true));
         // A popup menu is a window of its own: the recorder does not refresh it.
-        assertEquals(Kind.SNAPSHOT, PanelBackdropPolicy.kind(S, true, true, false, true));
-        assertEquals(Kind.SNAPSHOT, PanelBackdropPolicy.kind(S, true, true, true, false));
+        assertEquals(GlassKind.SNAPSHOT, PanelBackdropPolicy.wants(S, true, false));
+        for (int sdk = 26; sdk < S; sdk++) {
+            assertEquals(GlassKind.SNAPSHOT, PanelBackdropPolicy.wants(sdk, true, true));
+        }
+        // Nothing to ask for when the stored frame stands in.
+        assertNull(PanelBackdropPolicy.wants(S, false, true));
+        assertNull(PanelBackdropPolicy.wants(25, true, true));
     }
 
     @Test public void belowAndroid12EveryPanelIsASoftwareSnapshotAndNeverLive() {
         for (int sdk = 26; sdk < S; sdk++) {
-            assertEquals(Kind.SNAPSHOT, PanelBackdropPolicy.kind(sdk, true, true, true, true));
-            assertEquals(Kind.SNAPSHOT, PanelBackdropPolicy.kind(sdk, true, false, true, true));
-            assertEquals(Kind.SNAPSHOT, PanelBackdropPolicy.kind(sdk, true, true, false, true));
+            assertEquals(Kind.SNAPSHOT, PanelBackdropPolicy.snapshotKind(sdk, true));
             assertTrue(PanelBackdropPolicy.canRecord(sdk));
             assertFalse(PanelBackdropPolicy.onGpu(sdk));
         }
@@ -36,9 +52,9 @@ public class PanelBackdropPolicyTest {
     }
 
     @Test public void theStoredFrameWithNoRecorderOrBeforeAndroid8() {
-        assertEquals(Kind.STORED, PanelBackdropPolicy.kind(S, false, true, true, true));
-        assertEquals(Kind.STORED, PanelBackdropPolicy.kind(30, false, false, true, true));
-        assertEquals(Kind.STORED, PanelBackdropPolicy.kind(25, true, false, true, true));
+        assertEquals(Kind.STORED, PanelBackdropPolicy.snapshotKind(S, false));
+        assertEquals(Kind.STORED, PanelBackdropPolicy.snapshotKind(30, false));
+        assertEquals(Kind.STORED, PanelBackdropPolicy.snapshotKind(25, true));
         assertFalse(PanelBackdropPolicy.canRecord(25));
     }
 

@@ -96,6 +96,10 @@ public final class TerminalActionDispatcher {
     public static final String TOOL_PANE_SPLIT = "pane.split";
     /** Panes opened and driven through the local API (agents, scripts); see AgentPaneRegistry. */
     public static final String TOOL_PANE_OPEN = "pane.open";
+    public static final String TOOL_PANE_ROOT_SHELL = "pane.root_shell";
+    public static final String TOOL_DEVICE_RESTART = "device.restart";
+    public static final String TOOL_DEVICE_RESTART_RECOVERY = "device.restart_recovery";
+    public static final String TOOL_DEVICE_RESTART_BOOTLOADER = "device.restart_bootloader";
     public static final String TOOL_PANE_LIST = "pane.list";
     public static final String TOOL_PANE_FOCUS = "pane.focus";
     public static final String TOOL_PANE_CLOSE = "pane.close";
@@ -169,6 +173,7 @@ public final class TerminalActionDispatcher {
     public static final String TOOL_TERMINAL_TOGGLE_TOOLBAR = "terminal.toggle_toolbar";
     public static final String TOOL_TERMINAL_FONT_SIZE_INCREASE = "terminal.font_size_increase";
     public static final String TOOL_TERMINAL_FONT_SIZE_DECREASE = "terminal.font_size_decrease";
+    public static final String TOOL_TERMINAL_FONT_SIZE_TOGGLE_COMPACT = "terminal.font_size_toggle_compact";
     public static final String TOOL_TERMINAL_SELECT_URL = "terminal.select_url";
     public static final String TOOL_TERMINAL_SELECT_AT_CURSOR = "terminal.select_at_cursor";
     public static final String TOOL_TERMINAL_SELECT_ALL = "terminal.select_all";
@@ -210,6 +215,7 @@ public final class TerminalActionDispatcher {
     public static final String TOOL_APP_OPEN_LOOK_AND_FEEL = "app.open_look_and_feel";
     public static final String TOOL_APP_OPEN_APPS_BAR = "app.open_apps_bar";
     public static final String TOOL_APP_COMMAND_PALETTE = "app.command_palette";
+    public static final String TOOL_APP_PAGE_SWITCHER = "app.page_switcher";
     public static final String TOOL_APP_LAUNCH = "app.launch";
     public static final String TOOL_CONTACT_OPEN = "contact.open";
     public static final String TOOL_APP_KEY_INSPECTOR = "app.key_inspector";
@@ -398,6 +404,7 @@ public final class TerminalActionDispatcher {
             case TOOL_TERMINAL_TOGGLE_TOOLBAR:
             case TOOL_TERMINAL_FONT_SIZE_INCREASE:
             case TOOL_TERMINAL_FONT_SIZE_DECREASE:
+            case TOOL_TERMINAL_FONT_SIZE_TOGGLE_COMPACT:
             case TOOL_TERMINAL_SELECT_URL:
             case TOOL_TERMINAL_SELECT_AT_CURSOR:
             case TOOL_TERMINAL_SELECT_ALL:
@@ -428,6 +435,7 @@ public final class TerminalActionDispatcher {
             case TOOL_APP_OPEN_LOOK_AND_FEEL:
             case TOOL_APP_OPEN_APPS_BAR:
             case TOOL_APP_COMMAND_PALETTE:
+            case TOOL_APP_PAGE_SWITCHER:
             case TOOL_APP_LAUNCH:
             case TOOL_CONTACT_OPEN:
             case TOOL_APP_KEY_INSPECTOR:
@@ -447,6 +455,10 @@ public final class TerminalActionDispatcher {
             case TOOL_SHELL_PROGRESS:
             case TOOL_CLIPBOARD_WRITE:
             case TOOL_CLIPBOARD_READ:
+            case TOOL_PANE_ROOT_SHELL:
+            case TOOL_DEVICE_RESTART:
+            case TOOL_DEVICE_RESTART_RECOVERY:
+            case TOOL_DEVICE_RESTART_BOOTLOADER:
                 return true;
             default:
                 return false;
@@ -753,6 +765,40 @@ public final class TerminalActionDispatcher {
                         : openedIn.layoutPolicyOf(openedIn.windowOf(opened));
                     return ok().put("pane", paneRecord(host, opened))
                         .put("layout", layout == null ? JSONObject.NULL : layout);
+                }
+                case TOOL_PANE_ROOT_SHELL: {
+                    if (!host.isSplitPanesEnabled()) return splitsDisabled();
+                    if (!com.termux.privileged.PrivilegedBackendManager.getInstance().isRootActive()) {
+                        return error(409, "root_unavailable",
+                            "Root access is not available, so a root shell cannot be opened");
+                    }
+                    List<String> command = new java.util.ArrayList<>();
+                    command.add("sh");
+                    command.add("-c");
+                    command.add(com.termux.privileged.RootShellCommand.line());
+                    TerminalSession opened = host.openCommandPane(command, null, "root", true, null);
+                    if (opened == null) {
+                        return error(409, "pane_open_failed",
+                            "No pane could be opened: there is no active terminal session, or the terminal limit is reached");
+                    }
+                    return ok().put("pane", paneRecord(host, opened));
+                }
+                case TOOL_DEVICE_RESTART:
+                case TOOL_DEVICE_RESTART_RECOVERY:
+                case TOOL_DEVICE_RESTART_BOOTLOADER: {
+                    com.termux.privileged.PrivilegedBackendManager root =
+                        com.termux.privileged.PrivilegedBackendManager.getInstance();
+                    if (!root.isRootActive()) {
+                        return error(409, "root_unavailable",
+                            "Root access is not available, so the phone cannot be restarted");
+                    }
+                    // Not waited for: the restart takes the shell, and this process, down with it.
+                    root.executeCommand(TOOL_DEVICE_RESTART.equals(toolName)
+                        ? com.termux.privileged.RootSystemCommands.reboot()
+                        : TOOL_DEVICE_RESTART_RECOVERY.equals(toolName)
+                            ? com.termux.privileged.RootSystemCommands.rebootRecovery()
+                            : com.termux.privileged.RootSystemCommands.rebootBootloader());
+                    return ok();
                 }
                 case TOOL_WINDOW_OPEN: {
                     if (!host.isSplitPanesEnabled()) return splitsDisabled();
@@ -1293,6 +1339,9 @@ public final class TerminalActionDispatcher {
                 case TOOL_APP_COMMAND_PALETTE:
                     host.showCommandPalette();
                     return ok();
+                case TOOL_APP_PAGE_SWITCHER:
+                    host.showPageSwitcher();
+                    return ok();
                 case TOOL_APP_LAUNCH: {
                     String query = arguments.optString("query", "").trim();
                     if (query.isEmpty()) return error(400, "bad_request", "Missing 'query'");
@@ -1646,6 +1695,7 @@ public final class TerminalActionDispatcher {
                 case TOOL_TERMINAL_TOGGLE_SOFT_KEYBOARD:
                 case TOOL_TERMINAL_FONT_SIZE_INCREASE:
                 case TOOL_TERMINAL_FONT_SIZE_DECREASE:
+                case TOOL_TERMINAL_FONT_SIZE_TOGGLE_COMPACT:
                 case TOOL_TERMINAL_SELECT_URL:
                 case TOOL_TERMINAL_HINTS:
                 case TOOL_TERMINAL_SEARCH_SCROLLBACK:
@@ -1663,6 +1713,9 @@ public final class TerminalActionDispatcher {
                             break;
                         case TOOL_TERMINAL_FONT_SIZE_DECREASE:
                             viewClient.changeFontSize(false);
+                            break;
+                        case TOOL_TERMINAL_FONT_SIZE_TOGGLE_COMPACT:
+                            viewClient.toggleCompactFontSize();
                             break;
                         case TOOL_TERMINAL_SELECT_URL:
                             viewClient.showUrlSelection();

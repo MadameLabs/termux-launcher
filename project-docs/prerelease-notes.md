@@ -13,62 +13,53 @@ Latest stable: v1.2.2.
 ## New in this drop
 <!-- Only what this drop adds over the one before it; replace the whole list at every drop. -->
 
-### Terminal
-- Settings › Terminal › Clipboard & compatibility › Terminal engine: **Fast (LibGhostty)** shows heavy output about five times faster and keeps the screen responsive while it pours in; **Standard (Termux)** stays the default. The choice applies to panes you open after changing it.
-- On the Fast engine, kitty images (animated GIFs from `kitten icat` included), sixel pictures, links, prompt jumps and notifications work as they do on Standard.
-- If the launcher crashes with a Fast pane open, new panes use Standard until the next update, so the home screen cannot fall over twice.
-- Output shows faster on the Standard engine too, most of all CJK text, emoji and box drawing.
-- The CRT effect gains colour bleed, scanlines that follow the beam, brighter highlights and a Composite signal switch, plus an Idle glitch rate; a keystroke powers the screen on at once, and a bell tears it once (#225).
-- The terminal's text no longer flips between dark and pale each time the launcher starts, which made it hard to read on light wallpapers (#228).
+### Home and glass
+- With a moving wallpaper, Home no longer flashes a small copy of the wallpaper in the top-left corner, and the wallpaper around the Linux display no longer flickers.
+- Switching terminal windows with the space bar over a moving wallpaper keeps the window that leaves as dark as it was.
+- The palette, the terminal sheet and the menus' panels wear the same glass as Home.
+- The drawer's card and its search capsule wear Live glass; the list runs under the floating search capsule, and the search bar folds once you scroll a full row.
 
-### Workspace
-- Terminal, Display and Assistant pages are one Workspace, with one layout and one look.
-- The Assistant page: chat with an on-device model on its own Workspace page, with chats you can come back to, dictation and a model picker. Add it from Edit pages, the app drawer or the extra keys' Assistant key; Settings › On-device AI can delete all chats.
-- Add display opens the Display page without starting the display, unless autostart is on.
-- The volume keys work again while a Display page is in front.
-
-### Home
-- Swiping up from Home moves the drawer with your finger instead of running ahead of it.
-- Pull down the notification shade from Home on Android 15 and newer.
-- The wallpaper dim on the Home card darkens every Home page.
-
-### Dock
-- A pinned app dropped at the dock's edge no longer leaves a gap in the row.
-- Peek: the darkened band behind the A–Z is gone, and the reflection reads as wet glass that fades at the edge.
-
-### Wallpaper
-- The Wallpaper kind is Photo, Video or Shader: a video or GIF plays as your wallpaper (a GIF is converted to video on import), and Shader runs a shader, with examples to start from. Tap a shader to use it; its pencil opens it in the editor.
-- A video wallpaper can play at a lower frame rate: pick a rate on the Video page and it prepares that version, showing its progress and size.
-- Video and Shader wallpapers preview like a photo: Done keeps the new one, and closing without Done puts back what you had.
-- Blurred wallpapers are ready sooner on Android 12 and newer.
-
-### Glass
-- Clear glass has a sharp face, edges that bend the light more on bigger surfaces, no grain, and no dim by default.
-- Settings › Battery & performance › See through: All layers, or One layer to save battery.
+### Smoother
+- The drawer opens and closes without rebuilding its app list.
+- Swiping between Home pages no longer restarts your widgets.
+- Home does much less work while it sits still over a moving wallpaper.
+- Switching terminal windows, going between Home and the Terminal, and opening the keyboard do less work in the frames you see.
 
 ### Status bar
-- In Full screen the Floating status bar splits around the camera, and Keep clear of camera shows the outline it keeps clear of.
-- In Full screen the Floating bar is no longer cut off by rounded screen corners.
+- Choose the order of the status row's items in the Status bar card.
+- A GPU load stat, off by default. A CPU or GPU stat that needs Shizuku or root stays in place, greyed, and says what is missing.
+- Crisper CPU, RAM and GPU icons, and weather icons the same size as the rest of the set.
+- On the Terminal, a status bar pill switches between your text size and a saved Compact size.
 
-### Keyboard
-- Extra keys: modifier combinations and macros you type become keys you can pick, a guide sits under Add row, and the editor fits short and landscape windows.
+### Shizuku and root
+- One Use choice picks Shizuku or root, in place of three switches.
+- With root: lock the screen from the A–Z strip; force stop, freeze or clear an app's cache from its menu; stop an app or end a process from the stats card; open a root shell in a new pane; and lock, restart or flip quick toggles with `launcherctl`.
+- With root, the stats card reads GPU load, clocks and temperatures where the system hides them.
 
-### Appearance editor
-- The status bar and dock look shared by every page is edited from the Global card only, and Margin is one number.
+### Wallpaper
+- Make a moving wallpaper from a photo with any AI chat: Send to AI gives you a notification with Copy image, Copy prompt and Paste shader. Edit opens that shader, Undo puts back the shader and wallpaper you had, and you can paste another answer to try again.
+- A moving wallpaper made from a shader moves on Home again.
 
-### Voice and on-device AI
-- Speech recognition runs on the graphics chip or the processor, with Auto picking and falling back; Settings › Voice input chooses the cleanup model and where speech runs.
-- Whisper Base is offered for the graphics chip, with a note that it may be slower on some phones (#227).
-- Model names read as words instead of file names.
-
-### Downloads
-- There is no 32-bit x86 APK any more; x86_64, arm64 and 32-bit ARM remain.
+### Fixes
+- A press that slides off the keyboard's back strips types nothing.
+- Sliding the cursor on the space bar no longer switches windows.
+- Rows lift above a system keyboard by the right amount.
+- Restart actions live in the palette, where they ask first.
+- The drawer's search keyboard goes away when the drawer settles on Categories.
+- A Global Look stays selected in the editor while surfaces keep their own glass.
 
 ## Experimental
 <!-- What is on pre and not yet in a stable, one line each; name the pull request or branch it came from,
 and end the line with its status in an HTML comment: ready, stays: P2, P6 (the checks still failing)
 or drop: reason (docs/agents/releasing.md, "Promoting from pre to a stable"). -->
 These may change or be dropped before they reach a stable release.
+
+- **New in v2.0.0-pre.7**:
+  - Send to AI: make a moving wallpaper from a photo with any AI chat, from a notification. <!-- stays: P1, P2 -->
+  - The status row's items in an order you choose, a GPU load stat, and greyed stats that say what they need. <!-- stays: P1, P2 -->
+  - One Use choice for Shizuku or root, and root actions from the A–Z strip, app menus, the stats card, a root shell pane and `launcherctl`. <!-- stays: P1, P2 -->
+  - The Compact text size pill on the Terminal's status bar. <!-- stays: P1, P2 -->
+  - The palette, sheets and menus in Home's glass, and the drawer's Live glass card and floating search capsule. <!-- stays: P1, P2 -->
 
 - **Terminal** (v2.0.0-pre.1):
   - dialog and whiptail screens, such as termux-change-repo, are readable: the red and blue text on their white panels now stands out in every Look and at every Contrast level. <!-- stays: P1, P2 -->
@@ -143,6 +134,16 @@ These may change or be dropped before they reach a stable release.
 - The Assistant page and one Workspace for Terminal, Display and Assistant (ADR 0025, v2.0.0-pre.5). <!-- stays: P1 -->
 - Video and Shader wallpapers (v2.0.0-pre.5). <!-- stays: P1 -->
 - The camera-aware Floating status bar and See through (v2.0.0-pre.5). <!-- stays: P1 -->
+- The one look and the six Appearance cards, with Adaptive legibility (ADR 0031, #281–#297, v2.0.0-pre.6). <!-- stays: P1 -->
+- The page bar and the page switcher key (#298, v2.0.0-pre.6). <!-- stays: P1 -->
+- Floating terminals that make room for the keyboard on Home, and the keyboard over Home's dock (#309, #310, v2.0.0-pre.6). <!-- stays: P1 -->
+- The new extra-keys bar, extra keys per page and on Home (v2.0.0-pre.6). <!-- stays: P1 -->
+- The outline icon family across keys, keyboard, status bar, notices and widgets (v2.0.0-pre.6). <!-- stays: P1 -->
+- The Default drawer, its layout settings and Edit mode (v2.0.0-pre.6). <!-- stays: P1 -->
+- Live dock reorder and pinning from the drawer (#155, v2.0.0-pre.6). <!-- stays: P1 -->
+- Program status, terminal notifications and Fast-engine clipboard consent (v2.0.0-pre.6). <!-- stays: P1 -->
+- Per-app settings for Linux apps, picture paste and XFCE on the Termux route (v2.0.0-pre.6). <!-- stays: P1 -->
+- Moving wallpapers from a photo (#277, v2.0.0-pre.6). <!-- stays: P1 -->
 
 ## Editions
 <!-- Only what is exclusive to the Nix or VAJ build of this drop; say so when nothing is. -->

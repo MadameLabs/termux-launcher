@@ -72,8 +72,10 @@ public class LauncherToolRegistryTest {
         // with its palette pair window.move_left and window.move_right, which reorder the row, and
         // by pane.consume and pane.expel, Niri's column moves on the row, and by minimal.toggle,
         // the palette's door to minimal mode, and by wall.assistant, the Assistant key, and by
-        // terminal.toggle_command_box, the command box popup (MadameLabs fork).
-        assertEquals(92, registry.getUiTools().size());
+        // pane.root_shell and the three device.restart tools, which need root.
+        // terminal.font_size_toggle_compact, the font toggle, makes 97; terminal.toggle_command_box,
+        // the command box popup (MadameLabs fork), makes 98.
+        assertEquals(98, registry.getUiTools().size());
     }
 
     @Test
@@ -108,6 +110,16 @@ public class LauncherToolRegistryTest {
             assertEquals(name, LauncherToolRegistry.CATEGORY_WALL, tool.category);
             assertTrue(name + " is self-evident", tool.selfEvident);
         }
+    }
+
+    @Test
+    public void openingTheAppDrawer_narratesItself() {
+        // The drawer coming up is the read-out: an "App drawer" pill over its search field for
+        // the length of the hint was clutter over the thing it named (pong, 2026-11-20).
+        LauncherToolRegistry.ToolMetadata tool =
+            registry.getTool(LauncherToolRegistry.TOOL_APP_OPEN_APP_DRAWER);
+        assertNotNull(tool);
+        assertTrue(tool.selfEvident);
     }
 
     @Test
@@ -381,7 +393,8 @@ public class LauncherToolRegistryTest {
     @Test
     public void terminalViewActions_areRegistered() {
         String[] viewActions = {"terminal.toggle_soft_keyboard", "terminal.toggle_toolbar",
-            "terminal.font_size_increase", "terminal.font_size_decrease", "terminal.select_url",
+            "terminal.font_size_increase", "terminal.font_size_decrease",
+            "terminal.font_size_toggle_compact", "terminal.select_url",
             "terminal.hints", "terminal.search_scrollback",
             "terminal.share_transcript", "clipboard.paste"};
         for (String name : viewActions) {
@@ -420,6 +433,33 @@ public class LauncherToolRegistryTest {
                 tool.availabilityIn(off).available);
             assertTrue(name + " needs a reason string", tool.availabilityIn(off).reasonRes != 0);
             assertTrue(name + " must be available with splits on", tool.availabilityIn(on).available);
+        }
+    }
+
+    @Test
+    public void rootShell_isAPaneToolThatNeedsRoot() {
+        LauncherToolRegistry.ToolMetadata tool = registry.getTool("pane.root_shell");
+        assertNotNull(tool);
+        assertEquals("pane", tool.category);
+        assertEquals(LauncherToolRegistry.ToolRisk.MEDIUM, tool.risk);
+        assertFalse(tool.requiresConfirmation);
+        assertTrue(tool.defaultBindings.isEmpty());
+        assertTrue(tool.titleRes != 0);
+        LauncherToolRegistry.Availability noRoot = tool.availabilityIn(context(true, true));
+        assertFalse("no root shell without root", noRoot.available);
+        assertTrue(noRoot.reasonRes != 0);
+    }
+
+    @Test
+    public void restartTools_areConfirmedUnboundAndNeedRoot() {
+        for (String name : new String[]{"device.restart", "device.restart_recovery",
+                "device.restart_bootloader"}) {
+            LauncherToolRegistry.ToolMetadata tool = registry.getTool(name);
+            assertNotNull(name, tool);
+            assertTrue(name, tool.requiresConfirmation);
+            assertEquals(name, LauncherToolRegistry.ToolRisk.HIGH, tool.risk);
+            assertTrue(name + " has no default key", tool.defaultBindings.isEmpty());
+            assertFalse(name + " needs root", tool.availabilityIn(context(true, true)).available);
         }
     }
 

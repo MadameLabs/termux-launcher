@@ -87,8 +87,17 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
             case "status_widget_cpu":
                 mPreferences.setStatusWidgetCpuEnabled(value);
                 break;
+            case "status_widget_gpu":
+                mPreferences.setStatusWidgetGpuEnabled(value);
+                break;
+            case "status_widget_font_toggle":
+                mPreferences.setStatusWidgetFontToggleEnabled(value);
+                break;
             case "status_widget_ram":
                 mPreferences.setStatusWidgetRamEnabled(value);
+                break;
+            case "status_widget_battery":
+                mPreferences.setStatusWidgetBatteryEnabled(value);
                 break;
             case "status_widget_media":
                 mPreferences.setStatusWidgetMediaEnabled(value);
@@ -145,8 +154,14 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.isTerminalBodySwipeEnabled();
             case "status_widget_cpu":
                 return mPreferences.isStatusWidgetCpuEnabled();
+            case "status_widget_gpu":
+                return mPreferences.isStatusWidgetGpuEnabled();
+            case "status_widget_font_toggle":
+                return mPreferences.isStatusWidgetFontToggleEnabled();
             case "status_widget_ram":
                 return mPreferences.isStatusWidgetRamEnabled();
+            case "status_widget_battery":
+                return mPreferences.isStatusWidgetBatteryEnabled();
             case "status_widget_media":
                 return mPreferences.isStatusWidgetMediaEnabled();
             case "status_widget_weather":

@@ -7,8 +7,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.app.TermuxActivity;
+import com.termux.app.page.PageKind;
 import com.termux.app.place.SeamDress;
-import com.termux.app.wall.PaneWallPage;
 
 /**
  * Every door into the Appearance editor from outside the launcher's window (appearance-and-
@@ -64,6 +64,22 @@ public final class AppearanceEditorEntry {
         return intent;
     }
 
+    /**
+     * The shader the wallpaper picker opens its editor on, as
+     * {@link com.termux.app.chrome.wallpaper.ShaderEditorRequest#encode} writes it.
+     */
+    public static final String EXTRA_SHADER = "com.termux.app.extra.EDITOR_SHADER";
+
+    /**
+     * The intent that brings the launcher forward with the wallpaper picker up and its shader
+     * editor open on shader {@code id}; {@code photoFlow} opens it as a shader from a photo.
+     */
+    @NonNull
+    public static Intent shaderIntent(@NonNull Context context, @NonNull String id, boolean photoFlow) {
+        return intent(context, null, false)
+            .putExtra(EXTRA_SHADER, com.termux.app.chrome.wallpaper.ShaderEditorRequest.encode(id, photoFlow));
+    }
+
     /** Opens the editor on {@code card} from any context. */
     public static void open(@NonNull Context context, @Nullable EditorCard card) {
         Intent intent = intent(context, card, false);
@@ -73,20 +89,20 @@ public final class AppearanceEditorEntry {
     }
 
     /**
-     * Where the terminal sheet's Appearance opens the editor: on the Workspace half, with the
-     * Workspace card up ({@link EditorDoor#TERMINAL_SHEET_APPEARANCE}). The page on screen is kept
-     * when it stands on the Workspace (a terminal or the display window), so the frame does not
+     * Where the terminal sheet's Appearance opens the editor: on the Terminal half, with the
+     * Terminal card up ({@link EditorDoor#TERMINAL_SHEET_APPEARANCE}). The page on screen is kept
+     * when it stands on the Terminal (a terminal or the display window), so the frame does not
      * slide; anything else lands on the terminal.
      *
      * <pre>
-     *   openAppearanceSurface(EditorCard.WORKSPACE.key,
+     *   openAppearanceSurface(EditorCard.TERMINAL.key,
      *       AppearanceEditorEntry.terminalMenuPlace(currentWallPlace()), null);
      * </pre>
      */
     @NonNull
-    public static PaneWallPage terminalMenuPlace(@Nullable PaneWallPage onScreen) {
-        return onScreen != null && onScreen != PaneWallPage.WIDGETS
-            ? onScreen : PaneWallPage.TERMINAL;
+    public static PageKind terminalMenuPlace(@Nullable PageKind onScreen) {
+        return onScreen != null && onScreen != PageKind.HOME
+            ? onScreen : PageKind.TERMINAL;
     }
 
     /** The card an intent's section names, or null for none. */

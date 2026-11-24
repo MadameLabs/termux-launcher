@@ -74,24 +74,20 @@ public class CommandBoxPopupTest {
         com.termux.shared.termux.settings.preferences.LookGrid.MemoryStore store =
             new com.termux.shared.termux.settings.preferences.LookGrid.MemoryStore();
         com.termux.shared.termux.settings.preferences.LookGrid grid =
-            new com.termux.shared.termux.settings.preferences.LookGrid(store, null, null);
+            new com.termux.shared.termux.settings.preferences.LookGrid(store);
         com.termux.shared.termux.settings.preferences.LookGrid.Property opacity =
             com.termux.shared.termux.settings.preferences.LookGrid.Property.OPACITY;
         com.termux.shared.termux.settings.preferences.LookGrid.Element terminal =
             com.termux.shared.termux.settings.preferences.LookGrid.Element.TERMINAL;
         com.termux.shared.termux.settings.preferences.LookGrid.Element box =
             com.termux.shared.termux.settings.preferences.LookGrid.Element.COMMAND_BOX;
-        com.termux.shared.termux.settings.preferences.LookGrid.Kind kind =
-            com.termux.shared.termux.settings.preferences.LookGrid.Kind.TERMINAL;
-        grid.write(opacity, terminal, kind, 15);
-        grid.write(opacity, terminal, 7, 30);
-        assertEquals(2, com.termux.shared.termux.settings.preferences.LookGridCommandBoxSeed.run(store));
-        assertEquals(15, grid.value(opacity, box, kind));
-        assertEquals(30, grid.value(opacity, box, 7));
+        grid.write(opacity, terminal, 15);
+        assertEquals(1, com.termux.shared.termux.settings.preferences.LookGridCommandBoxSeed.run(store));
+        assertEquals(15, grid.value(opacity, box));
         // Once: a later terminal change no longer reaches the box.
-        grid.write(opacity, terminal, kind, 60);
+        grid.write(opacity, terminal, 60);
         assertEquals(0, com.termux.shared.termux.settings.preferences.LookGridCommandBoxSeed.run(store));
-        assertEquals(15, grid.value(opacity, box, kind));
+        assertEquals(15, grid.value(opacity, box));
     }
 
     @Test

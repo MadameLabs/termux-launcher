@@ -273,7 +273,10 @@ public final class LauncherToolRegistry {
                 TOOL_SESSION_NEW, TOOL_SESSION_NEXT, TOOL_SESSION_PREVIOUS,
                 TOOL_SESSION_CLOSE_CURRENT,
                 // The pill says it: listening, then what became of the text.
-                TOOL_VOICE_DICTATE));
+                TOOL_VOICE_DICTATE,
+                // The drawer coming up is the read-out; its name on the pill sat over the
+                // drawer's own search field (developer, 2026-11-20).
+                TOOL_APP_OPEN_APP_DRAWER));
 
         /**
          * Categories whose every tool acts on the focused pane: its text, selection, URLs,
@@ -437,6 +440,23 @@ public final class LauncherToolRegistry {
     public static final String TOOL_MOUSE_TOGGLE = "mouse.toggle";
     public static final String TOOL_PANE_TOGGLE_FLOAT = "pane.toggle_float";
     public static final String TOOL_PANE_OPEN = "pane.open";
+    public static final String TOOL_PANE_ROOT_SHELL = "pane.root_shell";
+    /** Root restarts, started from the palette; confirmed there, and never bound to a key by default. */
+    public static final String TOOL_DEVICE_RESTART = "device.restart";
+    public static final String TOOL_DEVICE_RESTART_RECOVERY = "device.restart_recovery";
+    public static final String TOOL_DEVICE_RESTART_BOOTLOADER = "device.restart_bootloader";
+
+    /**
+     * Tools only the command palette may start, because only its sheet asks first. Key bindings,
+     * extra keys and keyboard-layout keys call the dispatcher directly, so they refuse these.
+     */
+    private static final Set<String> PALETTE_ONLY_TOOLS = new HashSet<>(Arrays.asList(
+        TOOL_DEVICE_RESTART, TOOL_DEVICE_RESTART_RECOVERY, TOOL_DEVICE_RESTART_BOOTLOADER));
+
+    /** Whether {@code toolName} may be started from the palette alone, never from a key. */
+    public static boolean isPaletteOnly(@Nullable String toolName) {
+        return toolName != null && PALETTE_ONLY_TOOLS.contains(toolName);
+    }
     public static final String TOOL_PANE_LIST = "pane.list";
     public static final String TOOL_PANE_FOCUS = "pane.focus";
     public static final String TOOL_PANE_CLOSE = "pane.close";
@@ -471,6 +491,7 @@ public final class LauncherToolRegistry {
     public static final String TOOL_TERMINAL_TOGGLE_TOOLBAR = "terminal.toggle_toolbar";
     public static final String TOOL_TERMINAL_FONT_SIZE_INCREASE = "terminal.font_size_increase";
     public static final String TOOL_TERMINAL_FONT_SIZE_DECREASE = "terminal.font_size_decrease";
+    public static final String TOOL_TERMINAL_FONT_SIZE_TOGGLE_COMPACT = "terminal.font_size_toggle_compact";
     public static final String TOOL_TERMINAL_SELECT_URL = "terminal.select_url";
     public static final String TOOL_TERMINAL_SELECT_AT_CURSOR = "terminal.select_at_cursor";
     public static final String TOOL_TERMINAL_SELECT_ALL = "terminal.select_all";
@@ -503,6 +524,8 @@ public final class LauncherToolRegistry {
     public static final String TOOL_APP_OPEN_LOOK_AND_FEEL = "app.open_look_and_feel";
     public static final String TOOL_APP_OPEN_APPS_BAR = "app.open_apps_bar";
     public static final String TOOL_APP_COMMAND_PALETTE = "app.command_palette";
+    /** The page switcher panel, opened above the key row as a tap on its key would. */
+    public static final String TOOL_APP_PAGE_SWITCHER = "app.page_switcher";
     public static final String TOOL_APP_LAUNCH = "app.launch";
     /** A contact's card, by the lookup key that survives a rename. */
     public static final String TOOL_CONTACT_OPEN = "contact.open";
@@ -715,6 +738,30 @@ public final class LauncherToolRegistry {
             ToolRisk.LOW, false, ToolExecutor.TERMINAL,
             CATEGORY_PANE, R.string.tool_pane_move_to_edge, R.string.tool_desc_pane_move_to_edge,
             null, REQUIRES_SPLITS);
+        addUi(map, TOOL_PANE_ROOT_SHELL,
+            "Open a pane with a root shell that keeps the Termux tools.",
+            schemaEmpty(),
+            ToolRisk.MEDIUM, false, ToolExecutor.TERMINAL,
+            CATEGORY_PANE, R.string.tool_pane_root_shell, R.string.tool_desc_pane_root_shell,
+            null, REQUIRES_ROOT_AND_SPLITS);
+        addUi(map, TOOL_DEVICE_RESTART,
+            "Restart the phone, through root.",
+            schemaEmpty(),
+            ToolRisk.HIGH, true, ToolExecutor.TERMINAL,
+            CATEGORY_APP, R.string.tool_device_restart, R.string.tool_desc_device_restart,
+            null, REQUIRES_ROOT);
+        addUi(map, TOOL_DEVICE_RESTART_RECOVERY,
+            "Restart the phone into recovery, through root.",
+            schemaEmpty(),
+            ToolRisk.HIGH, true, ToolExecutor.TERMINAL,
+            CATEGORY_APP, R.string.tool_device_restart_recovery,
+            R.string.tool_desc_device_restart_recovery, null, REQUIRES_ROOT);
+        addUi(map, TOOL_DEVICE_RESTART_BOOTLOADER,
+            "Restart the phone into the bootloader, through root.",
+            schemaEmpty(),
+            ToolRisk.HIGH, true, ToolExecutor.TERMINAL,
+            CATEGORY_APP, R.string.tool_device_restart_bootloader,
+            R.string.tool_desc_device_restart_bootloader, null, REQUIRES_ROOT);
         // The pane API for agents and scripts (`launcherctl pane …`, /v1/panes). Not in the palette:
         // every one of them takes an argument the palette cannot ask for, and they exist so a
         // process in a shell can show its work in a pane of its own, not for a finger.
@@ -965,6 +1012,13 @@ public final class LauncherToolRegistry {
             ToolRisk.LOW, false, ToolExecutor.TERMINAL,
             CATEGORY_TERMINAL, R.string.tool_terminal_font_size_decrease, R.string.tool_desc_terminal_font_size_decrease,
             Binding.all("ctrl+alt+minus"), REQUIRES_SESSION);
+        addUi(map, TOOL_TERMINAL_FONT_SIZE_TOGGLE_COMPACT,
+            "Switch the focused terminal between its font size and your smaller saved size.",
+            schemaEmpty(),
+            ToolRisk.LOW, false, ToolExecutor.TERMINAL,
+            CATEGORY_TERMINAL, R.string.tool_terminal_font_size_toggle_compact,
+            R.string.tool_desc_terminal_font_size_toggle_compact,
+            null, REQUIRES_SESSION);
         addUi(map, TOOL_TERMINAL_SELECT_URL,
             "Open the URL picker for links in the terminal scrollback.",
             schemaEmpty(),
@@ -1145,6 +1199,14 @@ public final class LauncherToolRegistry {
             ToolRisk.LOW, false, ToolExecutor.TERMINAL,
             CATEGORY_APP, R.string.tool_app_command_palette, R.string.tool_desc_app_command_palette,
             Binding.all("ctrl+alt+shift+p", "ctrl+alt+space>p"));
+        // The key's own touch is handled by the row (it slides along the panel); this is the
+        // plain click: an accessibility tap or a script, which opens the panel as a tap would.
+        addUi(map, TOOL_APP_PAGE_SWITCHER,
+            "Open the page switcher above the key row.",
+            schemaEmpty(),
+            ToolRisk.LOW, false, ToolExecutor.TERMINAL,
+            CATEGORY_APP, R.string.tool_app_page_switcher, R.string.tool_desc_app_page_switcher,
+            null);
         // Required 'query' keeps this out of the palette's tool rows; the palette
         // contributes one Apps row per installed app instead, and each row runs
         // this tool. Unbound by default: which app deserves a stroke is personal.
@@ -1486,6 +1548,18 @@ public final class LauncherToolRegistry {
         context.isSplitPanesEnabled()
             ? Availability.available()
             : Availability.unavailable(R.string.palette_unavailable_splits_disabled);
+
+    /** Actions that run a command as root. */
+    private static final AvailabilityPredicate REQUIRES_ROOT = context ->
+        com.termux.privileged.PrivilegedBackendManager.getInstance().isRootActive()
+            ? Availability.available()
+            : Availability.unavailable(R.string.palette_unavailable_no_root);
+
+    /** Actions that need a root shell and a pane to put it in. */
+    private static final AvailabilityPredicate REQUIRES_ROOT_AND_SPLITS = context ->
+        !com.termux.privileged.PrivilegedBackendManager.getInstance().isRootActive()
+            ? Availability.unavailable(R.string.palette_unavailable_no_root)
+            : REQUIRES_SPLITS.evaluate(context);
 
     /** Actions that operate on the current text selection. */
     private static final AvailabilityPredicate REQUIRES_SELECTION = context ->
