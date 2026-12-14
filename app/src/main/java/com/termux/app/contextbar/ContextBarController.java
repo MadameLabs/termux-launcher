@@ -9,6 +9,7 @@ import androidx.annotation.Nullable;
 import com.termux.app.contextbar.herdr.HerdrClient;
 import com.termux.app.contextbar.herdr.HerdrPane;
 import com.termux.app.contextbar.herdr.HerdrSession;
+import com.termux.app.contextbar.herdr.HerdrTitle;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
@@ -90,6 +91,8 @@ public final class ContextBarController {
     @Nullable private HerdrPane mHerdrPane;
     private int mHerdrPid = -1;
     private boolean mHerdrInFlight;
+    /** Whether the focused pane shows a herdr client, as the last {@link #read} found. Main thread. */
+    private boolean mHerdrFront;
 
     private final Runnable mTick = new Runnable() {
         @Override public void run() {
@@ -189,6 +192,22 @@ public final class ContextBarController {
             pane.token(VAR_FIVE_HOUR_RESET), pane.token(VAR_WEEKLY_RESET));
     }
 
+    /**
+     * F12, herdr's {@code next_workspace} in the TLNix's {@code config.toml}: what a tap on the
+     * machine or folder chip sends while a herdr client is in front (MadameLabs fork).
+     */
+    static final String NEXT_WORKSPACE = "\033[24~";
+
+    private final Runnable mNextWorkspace = this::nextWorkspace;
+
+    /** Sends F12 to the herdr client in front, then redraws once its title has had time to change. */
+    private void nextWorkspace() {
+        TerminalSession session = mSource.focusedSession();
+        if (session == null || !mHerdrFront) return;
+        session.write(NEXT_WORKSPACE);
+        mHandler.postDelayed(() -> { if (mRunning) onRefresh(); }, 300);
+    }
+
     /** Redraws now, for a focus change or a resolved foreground. */
     public void onRefresh() {
         boolean inRow = mRowView != null && mSource.chipsInRow();
@@ -213,6 +232,9 @@ public final class ContextBarController {
         ContextLine line = ContextModel.fit(ContextModel.resolve(read(),
                 inRow ? Integer.MAX_VALUE : ContextModel.CHAT_MAX),
             view.maxChars(room));
+        // read() has just said whether herdr is in front: only then do the chips take a tap.
+        mView.setHerdrTap(mHerdrFront ? mNextWorkspace : null);
+        if (mRowView != null) mRowView.setHerdrTap(mHerdrFront ? mNextWorkspace : null);
         String key = inRow + "\u0000" + room + "\u0000" + line.machine + '\u0000' + line.path + '\u0000' + line.chat + '\u0000'
             + line.fiveHour + '\u0000' + line.weekly + '\u0000' + line.fiveHourReset
             + '\u0000' + line.weeklyReset;
@@ -227,8 +249,22 @@ public final class ContextBarController {
         return var != null && !var.trim().isEmpty() ? var : title;
     }
 
+    /**
+     * What the bar shows for a herdr client whose title puts the focused workspace on another
+     * machine: that machine and the workspace's name. The local server's panes say nothing of it.
+     * Null for a local workspace or a title that is not herdr's.
+     */
+    @Nullable
+    static ContextInput herdrRemoteInput(@Nullable HerdrTitle title, @NonNull List<String> foreground) {
+        if (title == null || title.local()) return null;
+        return new ContextInput(title.machine, title.workspace, null, foreground, null, false, null, null);
+    }
+
+    @Nullable private String mDiagHerdr;
+
     @NonNull
     private ContextInput read() {
+        mHerdrFront = false;
         TerminalSession session = mSource.focusedSession();
         TerminalEmulator emulator = session == null ? null : session.getEmulator();
         if (session == null || emulator == null) {
@@ -236,8 +272,18 @@ public final class ContextBarController {
         }
         int pid = session.getPid();
         List<String> foreground = foreground(pid);
-        if (mHerdrPane != null && mHerdrPid == pid && HerdrSession.sessionOf(foreground) != null) {
-            return herdrInput(mHerdrPane, foreground);
+        mHerdrFront = HerdrSession.sessionOf(foreground) != null;
+        // DIAG(chip-herdr): what the bar reads for the herdr client, on change; revert before merge.
+        String diag = "pid=" + pid + " fg=" + foreground + " title=" + session.getTitle()
+            + " pane=" + (mHerdrPane != null) + " panePid=" + mHerdrPid;
+        if (!diag.equals(mDiagHerdr)) {
+            mDiagHerdr = diag;
+            android.util.Log.d("ContextBarHerdr", diag);
+        }
+        if (mHerdrFront) {
+            ContextInput remote = herdrRemoteInput(HerdrTitle.parse(session.getTitle()), foreground);
+            if (remote != null) return remote;
+            if (mHerdrPane != null && mHerdrPid == pid) return herdrInput(mHerdrPane, foreground);
         }
         // The foreground process's own folder first: a `cd` inside a subshell or an agent never
         // reaches the shell's prompt, so the shell's last OSC 7 would be stale.

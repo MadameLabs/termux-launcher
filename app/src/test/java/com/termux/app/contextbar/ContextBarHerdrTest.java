@@ -51,4 +51,28 @@ public class ContextBarHerdrTest {
         assertEquals(Integer.valueOf(42), line.fiveHour);
         assertFalse(line.chat == null || line.chat.isEmpty());
     }
+
+    @Test
+    public void aWorkspaceOnAnotherMachineShowsThatMachineAndTheWorkspace() {
+        ContextInput in = ContextBarController.herdrRemoteInput(
+            com.termux.app.contextbar.herdr.HerdrTitle.parse("Arthur-PC: dev"), CLIENT);
+        ContextLine line = ContextModel.resolve(in);
+        assertEquals("arthur-pc", line.machine);
+        assertEquals("dev", line.path);
+        assertNull(line.chat);
+    }
+
+    @Test
+    public void aLocalWorkspaceIsLeftToTheLocalServersPanes() {
+        assertNull(ContextBarController.herdrRemoteInput(
+            com.termux.app.contextbar.herdr.HerdrTitle.parse("localhost: dev"), CLIENT));
+        assertNull(ContextBarController.herdrRemoteInput(null, CLIENT));
+    }
+
+    @Test
+    public void theTapSendsTheTerminalsOwnF12() {
+        assertEquals(com.termux.terminal.KeyHandler.getCode(
+                android.view.KeyEvent.KEYCODE_F12, 0, false, false),
+            ContextBarController.NEXT_WORKSPACE);
+    }
 }

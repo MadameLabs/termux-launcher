@@ -140,6 +140,25 @@ public class ContextBarView extends LinearLayout {
         return mChat.root.getVisibility() == VISIBLE;
     }
 
+    @Nullable private Runnable mHerdrTap;
+
+    /**
+     * MadameLabs fork: while a herdr client is in front, a tap on the machine or folder chip runs
+     * {@code tap} (the next workspace); null makes them plain chips again, so they take no touch.
+     */
+    public void setHerdrTap(@Nullable Runnable tap) {
+        if (tap == mHerdrTap) return;
+        mHerdrTap = tap;
+        for (Chip chip : new Chip[]{mMachine, mFolder}) {
+            if (tap == null) {
+                chip.root.setOnClickListener(null);
+                chip.root.setClickable(false);
+            } else {
+                chip.root.setOnClickListener(v -> tap.run());
+            }
+        }
+    }
+
     /** Draws {@code line}; a null field hides its chip. */
     public void render(@NonNull ContextLine line) {
         show(mMachine, line.machine, false);
