@@ -11157,7 +11157,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 return mDock.dockSnapshot(layout, rowsPage);
             }
             @NonNull @Override public android.util.DisplayMetrics displayMetrics() { return getResources().getDisplayMetrics(); }
-            @Override public int measuredExtraKeysRowPx() { return TermuxActivity.this.measuredExtraKeysRowPx(); }
+            @Override public int measuredExtraKeysRowPx() { return TermuxActivity.this.keysColumnPx(); }
             @Override public int measuredKeyboardPx() {
                 View keyboard = findViewById(R.id.inapp_keyboard_container);
                 return keyboardStaysLaidOut() && keyboard != null && keyboard.getVisibility() != View.GONE
@@ -16752,6 +16752,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             ? (mChatRowShown ? 3 : 2) * Math.round(dpToPx(CONTEXT_DOCK_ROW_DP)) : 0;
     }
 
+    /** MadameLabs fork: the command row under the keys for keys {@code keysPx} tall; 0 in popup mode or without keys. */
+    private int commandRowPx(int keysPx) {
+        return keysPx > 0 && !commandBoxPopupOn() ? AccessoryStackLayoutPolicy.computeTerminalToolbarHeightPx(
+            Math.round(mTerminalToolbarDefaultHeight), 1,
+            mProperties == null ? 1f : mProperties.getTerminalToolbarHeightScaleFactor()) : 0;
+    }
+
+    /**
+     * MadameLabs fork: what the fork stands in the keys column besides the keys (the command row
+     * and the docked chips), for keys {@code keysPx} tall.
+     */
+    private int forkKeysRowsPx(int keysPx) {
+        return commandRowPx(keysPx) + contextDockHeightPx(keysPx);
+    }
+
+    /**
+     * MadameLabs fork: the whole keys column (keys, command row and docked chips): the height the
+     * rest reservations read as the extra-keys row. Upstream's rest passes (side cards, rest cards,
+     * the crossing) read the row on their own, and at the keys alone the terminal rested under
+     * the chips' rows.
+     */
+    private int keysColumnPx() {
+        int keys = measuredExtraKeysRowPx();
+        return keys + forkKeysRowsPx(keys);
+    }
+
     /** MadameLabs fork: the dock rows' height, gone at 0; true when it changed. */
     private boolean applyContextDockHeight(int heightPx) {
         View dock = findViewById(R.id.context_dock);
@@ -18748,9 +18774,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             state.extraKeysRowEnabled || (rowsUnion != null && rowsUnion.extraKeys)
                 ? measuredToolbarHeightPx : 0);
         // MadameLabs fork: the command row stands under the key pages and shows with them.
-        int commandRowPx = toolbarHeightPx > 0 && !commandBoxPopupOn() ? AccessoryStackLayoutPolicy.computeTerminalToolbarHeightPx(
-            Math.round(mTerminalToolbarDefaultHeight), 1,
-            mProperties == null ? 1f : mProperties.getTerminalToolbarHeightScaleFactor()) : 0;
+        int commandRowPx = commandRowPx(toolbarHeightPx);
         toolbarHeightChanged |= applyCommandRowHeight(commandRowPx);
         // context bar: the chips and pills rows above the keys, when docked there.
         int dockRowsPx = contextDockHeightPx(toolbarHeightPx);
@@ -18844,14 +18868,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             ? stack.dock.combinedHeight(toolbarHeightPx, state.extraKeysRowEnabled) : 0;
         // And at the Terminal's rest flush padding, which its gate stands only while it is on
         // screen: the container is as tall either side of the landing.
-        int laneSlackPx = laneSlackPx(stackIn.dock, measuredToolbarHeightPx, passRowsPx)
+        // MadameLabs fork: the rests are read at the whole keys column, as this pass lays it out.
+        int keysColumnPx = measuredToolbarHeightPx + forkKeysRowsPx(measuredToolbarHeightPx);
+        int laneSlackPx = laneSlackPx(stackIn.dock, keysColumnPx, passRowsPx)
             + com.termux.app.place.StackLanes.flushSlackPx(mTerminalRestFlushPaddingPx,
                 stack.flushPaddingPx);
         boolean laneSlackChanged = laneSlackPx != mLaneSlackPx;
         mLaneSlackPx = laneSlackPx;
         if (laneSlackChanged) applyAccessorySurfaceBounds(state);
         // Both sides' glass tops at their own rests, for the next crossing to aim at.
-        if (!mCrossing.crossing()) noteRestHostTops(stackIn.dock, measuredToolbarHeightPx);
+        if (!mCrossing.crossing()) noteRestHostTops(stackIn.dock, keysColumnPx);
         int combinedHeight = com.termux.app.place.StackScene.containerHeightPx(
             stack.stackHeightPx + bottomInsets.containerExtraPx(), keyboardDownPx, laneSlackPx);
         // Split the absorbed remainder around the dock rows so they stay visually centered in the
@@ -26501,7 +26527,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         @Override public int imeLiftPx() { return mImeLiftPx; }
         @Override public boolean homeKeyboardAlwaysOn() { return isHomeKeyboardAlwaysOn(); }
         @Override public int appliedToolbarHeightPx() { return TermuxActivity.this.appliedToolbarHeightPx(); }
-        @Override public int measuredExtraKeysRowPx() { return TermuxActivity.this.measuredExtraKeysRowPx(); }
+        @Override public int measuredExtraKeysRowPx() { return TermuxActivity.this.keysColumnPx(); }
         @Override public int appliedContentReservationPx() { return TermuxActivity.this.appliedContentReservationPx(); }
         @Override public int terminalRestFlushPaddingPx() { return mTerminalRestFlushPaddingPx; }
         @Override public void beginTravelHold() { TermuxActivity.this.beginTravelHold(); }
