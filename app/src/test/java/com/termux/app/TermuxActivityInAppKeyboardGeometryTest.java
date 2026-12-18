@@ -110,7 +110,11 @@ public class TermuxActivityInAppKeyboardGeometryTest {
         assertTrue(rowStackParams.alignWithParent);
         // Updated for P8: the hairline over the keys is no longer a view of theirs — the stack
         // draws one in each gap between two of its bands, so it can never sit on the dock's rim.
-        assertSame(mActivity.findViewById(R.id.terminal_toolbar_host), toolbarPager.getParent());
+        // MadameLabs fork: the bar stands in the host's keys column (keys_row_stack), between the
+        // docked chips and the command row.
+        assertSame(mActivity.findViewById(R.id.keys_row_stack), toolbarPager.getParent());
+        assertSame(mActivity.findViewById(R.id.terminal_toolbar_host),
+            ((View) toolbarPager.getParent()).getParent());
         int[] toolbarOnlyLayerIds = {
             R.id.accessory_surface_host,
             R.id.apps_bar_az_fx_underlay,

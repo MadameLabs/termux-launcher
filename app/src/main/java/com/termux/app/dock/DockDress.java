@@ -611,6 +611,11 @@ final class DockDress {
             azContentInset);
         moved |= updateViewHorizontalMargins(
             SideRowViews.id(Element.EXTRA_KEYS, SideRowViews.Part.ROW), extraKeysInset);
+        // MadameLabs fork: the command row and the context bar's docked chips stand under and
+        // over the keys at the keys' inset.
+        moved |= updateViewHorizontalMargins(R.id.terminal_toolbar_command_row, extraKeysInset);
+        moved |= updateViewHorizontalMargins(R.id.context_dock_scroll, extraKeysInset);
+        moved |= updateViewHorizontalMargins(R.id.context_dock_chat_scroll, extraKeysInset);
         moved |= mHost.updateViewPadding(mHost.findViewById(appsRow(SideRowViews.Part.ROW)), 0,
             appsTopPadding, 0, appsBottomPadding);
         moved |= updateViewHorizontalMargins(R.id.apps_bar_az_fx_underlay, surfaceInset);

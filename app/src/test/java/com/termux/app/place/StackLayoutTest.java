@@ -89,8 +89,8 @@ public class StackLayoutTest {
             r.dockContentHeightPx);
         assertEquals("the stack is the rows plus the keyboard", r.dockContentHeightPx + KEYBOARD,
             r.stackHeightPx);
-        assertEquals("the margin is the shared edge gap and the IME's lift",
-            r.stackEdgeGapPx + LIFT, r.bottomMarginPx);
+        // MadameLabs fork: adjustResize already lifts the content; the margin adds no IME lift.
+        assertEquals("the margin is the shared edge gap", r.stackEdgeGapPx, r.bottomMarginPx);
         assertTrue(r.stackShown);
     }
 

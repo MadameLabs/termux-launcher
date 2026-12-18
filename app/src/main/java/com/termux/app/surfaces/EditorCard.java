@@ -33,7 +33,13 @@ public enum EditorCard {
     KEYBOARD("keyboard", SurfaceSlot.KEYBOARD, R.string.appearance_card_keyboard,
         R.drawable.ic_symbol_keyboard),
     APPEARANCE("appearance", null, R.string.appearance_card_customization,
-        R.drawable.ic_symbol_palette);
+        R.drawable.ic_symbol_palette),
+    /**
+     * MadameLabs fork: the command box popup's glass, a plain glass card with no surface in the
+     * frame, standing on the Terminal's pages as the Terminal card does.
+     */
+    COMMAND_BOX("command_box", SurfaceSlot.COMMAND_BOX, R.string.editor_element_command_box,
+        R.drawable.ic_symbol_edit);
 
     /** The name a door and a deep link use. */
     @NonNull public final String key;
@@ -57,7 +63,7 @@ public enum EditorCard {
      */
     public boolean standsOn(@NonNull PageKind screen) {
         if (this == HOME) return screen == PageKind.HOME;
-        if (this == TERMINAL) return screen != PageKind.HOME;
+        if (this == TERMINAL || this == COMMAND_BOX) return screen != PageKind.HOME;
         return true;
     }
 

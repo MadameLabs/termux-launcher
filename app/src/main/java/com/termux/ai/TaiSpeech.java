@@ -49,6 +49,8 @@ public final class TaiSpeech {
     @NonNull
     public JSONObject transcribe(@NonNull String body, long timeoutMs) throws JSONException {
         JSONObject request = manager.parseBody(body);
+        // MadameLabs fork: the Groq speech engine answers in the app process (GroqTranscriber).
+        if (GroqTranscriber.isModelId(request.optString("model", ""))) return transcribeWithGroq(request, timeoutMs);
         TaiModelSpec spec = resolveSpeechModel(request);
         if (spec == null) return speechModelError(request);
         String path = request.optString("file", "").trim();
@@ -92,10 +94,36 @@ public final class TaiSpeech {
         }
     }
 
+    /**
+     * MadameLabs fork: the Groq speech engine's phrase ({@link GroqTranscriber}): sent from the app
+     * process, with no speech model, residency or runtime process involved. The upload is deleted
+     * as the on-device path deletes it; a script's own file is left alone.
+     */
+    @NonNull
+    private JSONObject transcribeWithGroq(@NonNull JSONObject request, long timeoutMs) throws JSONException {
+        String path = request.optString("file", "").trim();
+        if (path.isEmpty()) return manager.openAiRequestError(400, "stt_audio_missing", "Provide the audio as multipart 'file' or a 'file' path.", "file");
+        File audio = new File(path);
+        try {
+            GroqTranscriber groq = GroqTranscriber.fromSettings(manager.appContext);
+            if (groq == null) return GroqTranscriber.notConfigured();
+            return groq.transcribe(audio, manager.stringOverride(request, "language"), biasPromptFor(request), timeoutMs);
+        } finally {
+            if (isSttIpcFile(audio)) {
+                //noinspection ResultOfMethodCallIgnored
+                audio.delete();
+            }
+        }
+    }
+
     /** Loads the speech model ahead of its first request, so the load overlaps the first words spoken. */
     @NonNull
     public JSONObject sttWarm(@NonNull String body) throws JSONException {
         JSONObject request = manager.parseBody(body);
+        if (GroqTranscriber.isModelId(request.optString("model", ""))) {
+            // MadameLabs fork: nothing to load for Groq, only whether there is a key to send with the first phrase.
+            return GroqTranscriber.isReady(manager.appContext) ? new JSONObject().put("ok", true) : GroqTranscriber.notConfigured();
+        }
         TaiModelSpec spec = resolveSpeechModel(request);
         if (spec == null) return speechModelError(request);
         if (manager.shouldDelegateRuntime()) return manager.runtimeRequest(TaiRuntimeIpc.OP_STT_WARM, delegatedSpeechBody(request, spec));

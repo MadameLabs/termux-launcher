@@ -482,6 +482,8 @@ public final class EditorRows {
             case TERMINAL: return TerminalCard.rows(offers);
             case DOCK: return DockCard.rows(offers);
             case KEYBOARD: return KeyboardCard.rows(offers);
+            case COMMAND_BOX:
+                return GlassRows.appearance(new CardRows(), offers, 1).build();
             case APPEARANCE:
             default:
                 return GlobalCard.rows(offers);

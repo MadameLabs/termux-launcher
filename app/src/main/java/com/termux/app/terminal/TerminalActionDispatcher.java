@@ -69,6 +69,8 @@ public final class TerminalActionDispatcher {
     /** Minimum fuzzy score for {@code app.launch}, matching the suggestion bar. */
     private static final int APP_MATCH_TOLERANCE = 70;
 
+    /** MadameLabs fork: the command box popup (CommandBoxPopup). */
+    public static final String TOOL_TERMINAL_TOGGLE_COMMAND_BOX = "terminal.toggle_command_box";
     /**
      * A whole new window (not a split) opened and driven through the local API, the same way
      * {@link #TOOL_PANE_OPEN} opens a pane; ownership is the same {@link AgentPaneRegistry}. Not
@@ -307,6 +309,7 @@ public final class TerminalActionDispatcher {
             case TOOL_KEYBOARD_CLIPBOARD:
             case TOOL_KEYBOARD_TOGGLE_ENABLED:
             case TOOL_VOICE_DICTATE:
+            case TOOL_TERMINAL_TOGGLE_COMMAND_BOX:
             case TOOL_MINIMAL_TOGGLE:
             case TOOL_TERMINAL_TOGGLE_TOOLBAR:
             case TOOL_TERMINAL_FONT_SIZE_INCREASE:
@@ -1292,6 +1295,8 @@ public final class TerminalActionDispatcher {
                 case TOOL_VOICE_DICTATE:
                     // Start or stop; the text waits in the dictation panel, never typed on its own.
                     return ok().put("listening", host.toggleVoiceDictation());
+                case TOOL_TERMINAL_TOGGLE_COMMAND_BOX:
+                    return ok().put("shown", host.toggleCommandBoxPopup());
                 case TOOL_KEYBOARD_SHOW:
                 case TOOL_KEYBOARD_HIDE: {
                     // Deliberately not background-safe: both put a keyboard on screen or take one

@@ -78,6 +78,12 @@ public interface HostActions {
 
     void requestGreekMathLayout();
 
+    /** The full QWERTY pad, from the {@code abc+} key (MadameLabs fork). */
+    default void requestFullLayout() {}
+
+    /** The #+= symbols pad, from the layouts key (MadameLabs fork). */
+    default void requestSymbolsLayout() {}
+
     void requestForwardLayout();
 
     void requestBackwardLayout();

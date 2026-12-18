@@ -60,9 +60,10 @@ public class LauncherToolRegistryTest {
         // The action set of action-set-2026-12-08.md: the Workspace, window and pane actions the
         // classic wall and Trmx share, plus the launcher's own, are listed with the switch off;
         // the Trmx-only pane actions join them with it on. No retired id is in either list.
+        // +1 for terminal.toggle_command_box (MadameLabs fork): 70 / 137.
         LauncherToolRegistry.setTrmxDesktop(false);
-        assertEquals(69, registry.getUiTools().size());
-        assertEquals(136, registry.getUiTools(true).size());
+        assertEquals(70, registry.getUiTools().size());
+        assertEquals(137, registry.getUiTools(true).size());
         // A retired id is in no list, yet it still resolves by name, to its successor.
         assertEquals(LauncherToolRegistry.TOOL_WINDOW_NEW, registry.getTool("window.new_left").name);
         for (LauncherToolRegistry.ToolMetadata tool : registry.getUiTools(true))
@@ -74,7 +75,7 @@ public class LauncherToolRegistryTest {
                 assertFalse(tool.name, LauncherToolRegistry.isTrmxOnlyTool(tool.name));
         LauncherToolRegistry.setTrmxDesktop(true);
         try {
-            assertEquals(136, registry.getUiTools().size());
+            assertEquals(137, registry.getUiTools().size());
             for (java.util.List<LauncherToolRegistry.ToolMetadata> group : registry.getUiToolsByCategory().values())
                 for (LauncherToolRegistry.ToolMetadata tool : group)
                     assertFalse(tool.name, com.termux.shared.termux.tools.ToolAliases.isRetired(tool.name));

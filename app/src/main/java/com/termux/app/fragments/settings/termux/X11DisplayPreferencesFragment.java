@@ -79,7 +79,7 @@ public class X11DisplayPreferencesFragment extends MaterialPreferenceFragment {
         if (setup == null || context == null) return;
         mSetupRow.refresh(setup, com.termux.app.x11.GuiAppsSetupGuide.rowSummary(context,
             com.termux.app.x11.GuiAppsSetupGuide.preferences(context),
-            com.termux.app.AppEdition.of(context.getPackageName())), display);
+            com.termux.app.AppEdition.running(context)), display);
     }
 
     @Override

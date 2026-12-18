@@ -324,6 +324,8 @@ public class LayoutModifierSplitTest
 
     KeyboardData.Row docked = composed.rows.get(composed.rows.size() - 1);
     KeyboardData.Row parted = split.rows.get(split.rows.size() - 1);
+    // Ctrl and the layouts key come first; the bar is cut 2.5 units in, 5.5 units from the
+    // left edge, where it always was.
     KeyboardData.Key bar = docked.keys.get(2);
     KeyboardData.Key left = parted.keys.get(2);
     KeyboardData.Key right = parted.keys.get(3);

@@ -169,6 +169,11 @@ public final class SurfaceEditorController implements AppearanceSurfaceControlle
          * you claimed it meanwhile; one you had up before stays. The owner decides.
          */
         void endInAppKeyboardForEditor();
+        /**
+         * MadameLabs fork: puts the floating command box up while its card is open, so the glass
+         * being tuned is in sight, and takes it down again; one open for typing stays.
+         */
+        default void previewCommandBox(boolean shown) {}
         boolean isFloatingDock();
         /** The pinned-apps row shares its container with nothing; Height reads its icon off it. */
         boolean isAppsRowAlone();
@@ -648,6 +653,17 @@ public final class SurfaceEditorController implements AppearanceSurfaceControlle
     @NonNull private final java.util.ArrayDeque<EditorCard> mCardTrail = new java.util.ArrayDeque<>();
     /** Set while ← reopens a card, so the way back is not pushed again. */
     private boolean mGoingBack;
+    /** Whether the command box is up as the Command box card's preview. */
+    private boolean mCommandBoxPreviewed;
+
+    /** Puts the command box up while its card is open and the editor shows, and down after. */
+    private void syncCommandBoxPreview() {
+        boolean want = mOpen && mSession && mCard == EditorCard.COMMAND_BOX;
+        if (want == mCommandBoxPreviewed)
+            return;
+        mCommandBoxPreviewed = want;
+        mHost.previewCommandBox(want);
+    }
     /** The session a relaunch handed over, continued by the next presentation. */
     @Nullable private CarriedSession mCarriedNext;
 
@@ -958,6 +974,7 @@ public final class SurfaceEditorController implements AppearanceSurfaceControlle
             : page == null || scopePlaces == null ? -1 : scopePlaces.shownPageId(page);
         mChips = chipsFor(null);
         mCard = null;
+        syncCommandBoxPreview();
 
         if (mFrame == null || mFrame.root() != rootContainer)
             mFrame = new AppearanceEditorFrame(rootContainer);
@@ -1059,6 +1076,7 @@ public final class SurfaceEditorController implements AppearanceSurfaceControlle
             case DOCK: return getString(R.string.appearance_card_dock);
             case KEYBOARD: return getString(R.string.appearance_card_keyboard);
             case TERMINAL: return getString(R.string.appearance_card_terminal);
+            case COMMAND_BOX: return getString(R.string.editor_element_command_box);
             case WIDGETS:
             default:
                 return getString(R.string.editor_element_widgets);
@@ -1331,6 +1349,7 @@ public final class SurfaceEditorController implements AppearanceSurfaceControlle
         if (barCard != null && card == EditorCard.DOCK)
             openBarCard(barCard);
         restateBar(animate);
+        syncCommandBoxPreview();
         layoutSheet();
         applyPose(animate);
         positionOutline(animate);
@@ -5710,6 +5729,7 @@ public final class SurfaceEditorController implements AppearanceSurfaceControlle
         mEntrySettings = null;
         mSettingsNow = null;
         mCard = null;
+        syncCommandBoxPreview();
         removeHalo();
         mLastDetent = -1;
         LayoutEditorController layout = mHost.layoutEditor();
@@ -5816,6 +5836,7 @@ public final class SurfaceEditorController implements AppearanceSurfaceControlle
         }
         // The session's end: the keyboard owner lowers what the editor raised and nobody claimed.
         mHost.endInAppKeyboardForEditor();
+        syncCommandBoxPreview();
         mHost.holdPaneWall(false);
         mHost.setTopStatusBarExpandedForEditor(false, false);
         mHost.editorSessionEnded();

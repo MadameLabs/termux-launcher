@@ -123,7 +123,9 @@ public final class LookGrid {
     /** The glass elements. */
     public enum Element {
         STATUS("status"), DOCK("dock"), KEYBOARD("keyboard"), TERMINAL("terminal"),
-        WIDGETS("widgets"), SHEETS("sheets");
+        WIDGETS("widgets"), SHEETS("sheets"),
+        /** MadameLabs fork: the command box popup, seeded from the terminal's cells once. */
+        COMMAND_BOX("command_box");
 
         public final String key;
 
@@ -493,6 +495,24 @@ public final class LookGrid {
     @NonNull
     public Resolved resolve(@NonNull Key cell) {
         return resolve(cell.property, cell.element);
+    }
+
+    /**
+     * MadameLabs fork: copies every cell {@code from} holds to {@code to} where {@code to} holds
+     * none of its own: a new element starts dressed as the one it grew out of (the command box
+     * from the terminal). Returns how many cells moved.
+     */
+    public int seedElement(@NonNull Element from, @NonNull Element to) {
+        int moved = 0;
+        for (Property property : Property.values()) {
+            if (!property.perElement) continue;
+            String source = key(property, from);
+            String target = key(property, to);
+            if (!mStore.contains(source) || mStore.contains(target)) continue;
+            mStore.putInt(target, mStore.getInt(source, property.shipped));
+            moved++;
+        }
+        return moved;
     }
 
     /** {@link #value} for a cell. */

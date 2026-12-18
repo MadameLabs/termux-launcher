@@ -223,6 +223,8 @@ public final class ExtraKeyEligibility {
         // The Trmx bar's search and edit mode.
         tools.put(LauncherToolRegistry.TOOL_BAR_SEARCH, Band.MULTIPLEX);
         tools.put(LauncherToolRegistry.TOOL_EDIT_MODE_OPEN, Band.MULTIPLEX);
+        // MadameLabs fork: the command box popup, drawn in front of the terminal it types into.
+        tools.put(LauncherToolRegistry.TOOL_TERMINAL_TOGGLE_COMMAND_BOX, Band.TERMINAL_TOOL);
 
         // ---------------------------------------------------------------- the terminal's own
         tools.put(LauncherToolRegistry.TOOL_TERMINAL_STATE, Band.TERMINAL_TOOL);
