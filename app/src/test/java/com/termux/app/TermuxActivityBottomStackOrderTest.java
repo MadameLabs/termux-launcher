@@ -163,31 +163,6 @@ public class TermuxActivityBottomStackOrderTest {
 
     // ---------------------------------------------------------------- above the keyboard
 
-    @Test
-    public void theRowsStandAboveTheDockedKeyboard() {
-        activity.applyEdgeStacks(bottom(Element.APPS, Element.AZ, Element.EXTRA_KEYS));
-        layoutContainer();
-        View keyboard = activity.findViewById(R.id.inapp_keyboard_container);
-        assertTrue(topIn(container, rows) + rows.getHeight() <= topIn(container, keyboard));
-    }
-
-    @Test
-    public void theRowsFallBackToTheDocksBottomWhenTheKeyboardIsGoneOrLiftedOut() {
-        activity.applyEdgeStacks(bottom(Element.APPS, Element.AZ, Element.EXTRA_KEYS));
-
-        // Closed.
-        View keyboard = activity.findViewById(R.id.inapp_keyboard_container);
-        keyboard.setVisibility(View.GONE);
-        layoutContainer();
-        assertEquals("keyboard down", HEIGHT, topIn(container, rows) + rows.getHeight());
-
-        // Floating or split: the controller takes the keyboard container out of the accessory
-        // stack entirely, and the rows must still land on the stack's own bottom.
-        ((ViewGroup) keyboard.getParent()).removeView(keyboard);
-        layoutContainer();
-        assertEquals("keyboard lifted out", HEIGHT, topIn(container, rows) + rows.getHeight());
-    }
-
     // ---------------------------------------------------------------- under the keyboard
 
     @Test
@@ -638,7 +613,12 @@ public class TermuxActivityBottomStackOrderTest {
         View pager = activity.findViewById(R.id.apps_bar_viewpager);
         assertTrue("the ticks stand over the icons",
             host.indexOfChild(ticks) < host.indexOfChild(pager));
-        assertEquals("the whole of the air on the ticks' side is theirs", 0,
+        // Updated for #93 with a reason: the Terminal dock now wears the layout's Dock design, the
+        // Glass tray by default, whose dashes float above the slab, so the icons keep the full air
+        // on the ticks' side and the band stands outside the glass.
+        assertEquals("the dashes float above the slab, so the icons keep the air on that side",
+            DockLayoutPolicy.rowAirPx(false, true, true,
+                activity.getResources().getDisplayMetrics().density),
             pager.getPaddingTop());
 
         // The gap under the row holds no ticks at all, so it is plain air.

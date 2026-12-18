@@ -27,6 +27,35 @@ import java.util.List;
  */
 public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Observer {
 
+    /**
+     * How far each edge of the bar is drawn out past where it is laid out while a crossing eases
+     * its Margin (BarMarginEase): each child nearer an edge is drawn moved with that edge, at its
+     * own size. Drawn only, never laid out; 0 at rest, where drawing is untouched.
+     */
+    private float mEdgeGrowPx;
+
+    /** Sets {@link #mEdgeGrowPx}; a redraw of this row only, and only when it moves. */
+    public void setEdgeGrow(float growPx) {
+        if (growPx == mEdgeGrowPx) return;
+        mEdgeGrowPx = growPx;
+        invalidate();
+    }
+
+    @Override
+    protected boolean drawChild(@NonNull android.graphics.Canvas canvas, @NonNull View child,
+                                long drawingTime) {
+        float dx = mEdgeGrowPx == 0f ? 0f : com.termux.app.place.BarMarginEase.contentShiftPx(
+            child.getLeft(), child.getRight(), getWidth(), mEdgeGrowPx);
+        if (dx == 0f) return super.drawChild(canvas, child, drawingTime);
+        int save = canvas.save();
+        try {
+            canvas.translate(dx, 0f);
+            return super.drawChild(canvas, child, drawingTime);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+    }
+
     private static final float GUTTER_DP = 12f;
     private static final float GAP_DP = 12f;
     /** The least run the media strip or the pinned cards keep beside a compact clock. */
@@ -48,6 +77,13 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
     private final Rect mMediaBounds = new Rect();
 
     @Nullable private TerminalClockWidget mClock;
+    /** context bar (MadameLabs fork): the chips that take the clock's cell while it is off. */
+    @Nullable private View mContextBar;
+    /** Off while the chips stand in the status row instead (Context chips in the pills row). */
+    private boolean mContextBarAllowed = true;
+    private final Rect mContextBarBounds = new Rect();
+    /** The run the chips may take, from the last measure: what the controller fits the line to. */
+    private int mContextBarRoomPx;
     @Nullable private PinnedNotificationsView mNotifications;
     @Nullable private MediaWidgetView mMedia;
     @Nullable private PinnedNotificationIconCache mIcons;
@@ -67,6 +103,11 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
     @Nullable private String mClockAlignment;
     /** Whether the media row may claim the slot; off, the slot acts as if nothing played. */
     private boolean mMediaEnabled = true;
+    /**
+     * Whether the clock shows (the Status bar card's Clock toggle). Hidden, it is GONE and takes
+     * no room: whatever shares the slot spans the whole run.
+     */
+    private boolean mClockShown = true;
 
     public TopPaneWidgetSlot(Context context) {
         this(context, null);
@@ -110,6 +151,9 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
     protected void onFinishInflate() {
         super.onFinishInflate();
         mClock = findViewById(R.id.terminal_clock_widget);
+        if (mClock != null && !mClockShown) mClock.setVisibility(GONE);
+        mContextBar = findViewById(R.id.context_bar); // context bar
+        applyContextBarVisibility();
         mNotifications = findViewById(R.id.terminal_pinned_notifications);
         mMedia = findViewById(R.id.terminal_media_widget);
         mIcons = new PinnedNotificationIconCache(getContext());
@@ -195,6 +239,21 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
     /** "Mute this rule": the card's rule stops matching, so the rebuild takes the card away. */
     private void muteRule(@NonNull PinnedNotification notification) {
         TopPaneFeed.muteRule(getContext(), notification.matchedRuleId);
+    }
+
+    /** Shows or hides the clock; hidden, the media row and the pinned cards take its room. */
+    public void setClockShown(boolean shown) {
+        if (mClockShown == shown) return;
+        mClockShown = shown;
+        if (mClock != null) mClock.setVisibility(shown ? VISIBLE : GONE);
+        applyContextBarVisibility(); // context bar
+        requestLayout();
+        invalidate();
+    }
+
+    /** Whether the clock shows ({@link #setClockShown}). */
+    public boolean isClockShown() {
+        return mClockShown;
     }
 
     private void openPinned(@NonNull PinnedNotification notification) {
@@ -336,10 +395,9 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
 
         int gutter = Math.round(dp(GUTTER_DP));
         int gap = Math.round(dp(GAP_DP));
-        // The bar's home place icon sits beside the clock, whatever the clock's alignment; the
-        // clock and everything else lay out after it. The neighbours peek past the edges behind
-        // the content and take no room.
-        int contentStart = StatusBarLensView.leadingCellWidthPx(getContext());
+        // No place mark stands beside the clock any more (#90), so its cell is closed up: the
+        // clock and everything else start one gutter in, the same air the trailing end keeps.
+        int contentStart = Math.max(StatusBarLensView.leadingCellWidthPx(getContext()), gutter);
         int available = Math.max(0, width - gutter - contentStart);
 
         int clockHeight = height;
@@ -357,15 +415,22 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
             int cap = Math.max(Math.round(available * .55f), available - sideMin - gap);
             cap = Math.max(0, cap);
             mClock.setFitBudget(cap, heightBudget, mClockShared);
-            int clockWidth = Math.min(cap,
-                (int) Math.ceil(mClock.fitWidthPx(cap, heightBudget, mClockShared)));
-            row = TopPaneSlotRow.shared(width, contentStart, gutter, gap, clockWidth,
-                mClockAlignment);
+            boolean contextBar = contextBarShown(); // context bar: the chips' run
+            int clockWidth = mClockShown ? Math.min(cap,
+                (int) Math.ceil(mClock.fitWidthPx(cap, heightBudget, mClockShared)))
+                : contextBar ? Math.min(cap, contextBarWidth(cap, height)) : 0;
+            row = TopPaneSlotRow.shared(width, contentStart, gutter,
+                mClockShown || contextBar ? gap : 0, clockWidth, mClockAlignment);
         }
+        // context bar: alone the chips have the whole row; shared, the clock's cap.
+        mContextBarRoomPx = mMode == TopPaneSlotMode.CLOCK_ONLY ? row.clockWidth()
+            : Math.max(Math.round(available * .55f), available - Math.round(dp(SIDE_MIN_DP))
+                - gap);
         mClock.measure(MeasureSpec.makeMeasureSpec(row.clockWidth(), MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(clockHeight, MeasureSpec.EXACTLY));
         mClockBounds.set(row.clockStart, (height - clockHeight) / 2,
             row.clockEnd, (height - clockHeight) / 2 + clockHeight);
+        measureContextBar(row.clockStart, row.clockEnd, height); // context bar
 
         mNotificationBounds.setEmpty();
         mMediaBounds.setEmpty();
@@ -411,6 +476,47 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
         }
     }
 
+    // context bar (MadameLabs fork): the chips stand where the clock would, centred.
+
+    /** Whether the chips may take the clock's cell; false while they stand in the status row. */
+    public void setContextBarAllowed(boolean allowed) {
+        if (mContextBarAllowed == allowed) return;
+        mContextBarAllowed = allowed;
+        applyContextBarVisibility();
+        requestLayout();
+    }
+
+    private void applyContextBarVisibility() {
+        if (mContextBar != null)
+            mContextBar.setVisibility(!mClockShown && mContextBarAllowed ? VISIBLE : GONE);
+    }
+
+    /** context bar: the width the chips may take, 0 before the first measure. */
+    public int contextBarRoomPx() {
+        return mContextBarRoomPx;
+    }
+
+    private boolean contextBarShown() {
+        return !mClockShown && mContextBar != null && mContextBar.getVisibility() != GONE;
+    }
+
+    /** The chips' own width, at most {@code cap}. */
+    private int contextBarWidth(int cap, int height) {
+        mContextBar.measure(MeasureSpec.makeMeasureSpec(Math.max(0, cap), MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
+        return mContextBar.getMeasuredWidth();
+    }
+
+    private void measureContextBar(int start, int end, int height) {
+        mContextBarBounds.setEmpty();
+        if (!contextBarShown() || end <= start) return;
+        mContextBar.measure(MeasureSpec.makeMeasureSpec(end - start, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
+        int h = mContextBar.getMeasuredHeight();
+        int top = (height - h) / 2;
+        mContextBarBounds.set(start, top, end, top + h);
+    }
+
     private void measureExact(@NonNull View view, @NonNull Rect bounds) {
         view.measure(MeasureSpec.makeMeasureSpec(bounds.width(), MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(bounds.height(), MeasureSpec.EXACTLY));
@@ -429,6 +535,10 @@ public final class TopPaneWidgetSlot extends ViewGroup implements TopPaneFeed.Ob
                 float size = bandHeight > 0f ? Math.min(bandHeight, dp(36f)) : dp(28f);
                 mHomeAnchorListener.onHomeAnchor(centerY, size);
             }
+        }
+        if (mContextBar != null && !mContextBarBounds.isEmpty()) { // context bar
+            mContextBar.layout(mContextBarBounds.left, mContextBarBounds.top,
+                mContextBarBounds.right, mContextBarBounds.bottom);
         }
         if (mNotifications != null && !mNotificationBounds.isEmpty()) {
             mNotifications.layout(mNotificationBounds.left, mNotificationBounds.top,

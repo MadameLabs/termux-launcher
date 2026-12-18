@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -23,6 +24,32 @@ public abstract class TerminalTestCase extends TestCase {
 		/** What an OSC 52 read query ({@code ESC ] 52 ; c ; ?}) should answer with; null answers empty. */
 		public String clipboardContents = null;
 		public int bellsRung = 0;
+		/** When set, Fast-engine clipboard reads are kept in {@link #clipboardReadRequests} instead of answered. */
+		public boolean captureClipboardReads = false;
+		public final List<ClipboardReadRequest> clipboardReadRequests = new ArrayList<>();
+
+		@Override
+		public void onClipboardReadRequest(ClipboardReadRequest request) {
+			if (captureClipboardReads) clipboardReadRequests.add(request);
+			else super.onClipboardReadRequest(request);
+		}
+
+		/** One entry per {@link #onProgramStatusChanged} call: the raised records it carried. */
+		public final List<List<ProgramStatus>> programStatusChanges = new ArrayList<>();
+
+		@Override
+		public void onProgramStatusChanged(List<ProgramStatus> raised) {
+			programStatusChanges.add(new ArrayList<>(raised));
+		}
+
+		/** What {@link #getTerminfoName()} returns; null means none. */
+		public String terminfoName = null;
+
+		@Override
+		public String getTerminfoName() {
+			return terminfoName;
+		}
+
 		public int colorsChanged = 0;
 		public final List<String[]> notifications = new ArrayList<>();
 
@@ -60,6 +87,28 @@ public abstract class TerminalTestCase extends TestCase {
         public String onReadTextFromClipboard() {
             return clipboardContents;
         }
+
+		/** What an OSC 5522 read is offered; null falls back to {@link #clipboardContents} as text. */
+		public ClipboardOffer clipboardOffer = null;
+
+		/** For each OSC 5522 read, whether it redeemed a paste event's password. */
+		public final List<Boolean> clipboardReadsPasted = new ArrayList<>();
+
+		/** The pictures of each finished OSC 5522 write; its text goes to {@link #clipboardPuts}. */
+		public final List<Map<String, byte[]>> clipboardImagePuts = new ArrayList<>();
+
+		@Override
+		public void onReadClipboard(boolean pasted, KittyClipboard.ReadCallback callback) {
+			clipboardReadsPasted.add(pasted);
+			if (clipboardOffer != null) callback.onOffer(clipboardOffer);
+			else super.onReadClipboard(pasted, callback);
+		}
+
+		@Override
+		public void onWriteClipboard(Map<String, byte[]> images, String text) {
+			clipboardImagePuts.add(images);
+			super.onWriteClipboard(images, text);
+		}
 
 		/** Whole OSC 99 requests handed over, in the order they finished. */
 		public final List<KittyNotification> kittyNotifications = new ArrayList<>();
@@ -182,8 +231,8 @@ public abstract class TerminalTestCase extends TestCase {
 	}
 
 	public void assertHistoryStartsWith(String... rows) {
-		assertTrue("About to check " + rows.length + " lines, but only " + mTerminal.getScreen().getActiveTranscriptRows() + " in history",
-				mTerminal.getScreen().getActiveTranscriptRows() >= rows.length);
+		assertTrue("About to check " + rows.length + " lines, but only " + mTerminal.getContent().historyRows() + " in history",
+				mTerminal.getContent().historyRows() >= rows.length);
 		for (int i = 0; i < rows.length; i++) {
 			assertLineIs(-i - 1, rows[i]);
 		}
@@ -251,7 +300,7 @@ public abstract class TerminalTestCase extends TestCase {
 	}
 
 	protected void assertLineIs(int line, String expected) {
-		TerminalRow l = mTerminal.getScreen().allocateFullLineIfNecessary(mTerminal.getScreen().externalToInternalRow(line));
+		TerminalRow l = mTerminal.getContent().row(line);
 		char[] chars = l.mText;
 		int textLen = l.getSpaceUsed();
 		if (textLen != expected.length()) fail("Expected '" + expected + "' (len=" + expected.length() + "), was='"

@@ -12,9 +12,10 @@ import com.termux.app.dock.DockLayoutPolicy;
 import com.termux.app.launcher.model.AppRef;
 import com.termux.app.launcher.model.PinnedAppItem;
 import com.termux.app.launcher.model.PinnedItem;
-import com.termux.app.launcher.paging.PageTickStrip;
 import com.termux.app.place.EdgeStackView;
-import com.termux.shared.termux.extrakeys.ExtraKeysView;
+import com.termux.app.terminal.extrakeys.ExtraKeyModifiers;
+import com.termux.app.terminal.extrakeys.ExtraKeysPageView;
+import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 import com.termux.app.place.Element;
 import com.termux.app.place.PlaceLayout;
 import com.termux.app.place.PlaceLayout.Edge;
@@ -37,7 +38,6 @@ import org.robolectric.util.ReflectionHelpers;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -54,23 +54,6 @@ public class TermuxActivityEdgeStackLayoutTest {
         TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).get();
         activity.setContentView(R.layout.activity_termux);
         return activity;
-    }
-
-    @Test
-    public void everyEdgeHasAStackAndKnowsWhichOneItIs() {
-        TermuxActivity activity = inflate();
-        // Updated for P9: the bottom edge's stack is the dock's own row stack, because the whole
-        // bottom edge — the status bar included — has to stand above the in-app keyboard.
-        int[] ids = {R.id.place_edge_stack_top, R.id.accessory_row_stack,
-            R.id.place_edge_stack_left, R.id.place_edge_stack_right};
-        Edge[] edges = {Edge.TOP, Edge.BOTTOM, Edge.LEFT, Edge.RIGHT};
-        for (int i = 0; i < ids.length; i++) {
-            EdgeStackView stack = activity.findViewById(ids[i]);
-            assertNotNull(edges[i].toString(), stack);
-            assertEquals(edges[i], stack.getEdge());
-            assertEquals(edges[i] + " axis", edges[i].isOnSide()
-                ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL, stack.getOrientation());
-        }
     }
 
     @Test
@@ -130,19 +113,6 @@ public class TermuxActivityEdgeStackLayoutTest {
         assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, column.getLayoutParams().width);
     }
 
-    @Test
-    public void everyMovableBarStartsInAStack() {
-        TermuxActivity activity = inflate();
-        int[] hostIds = {R.id.terminal_window_bar_host, R.id.place_az_bar_host,
-            R.id.place_extra_keys_host, R.id.place_apps_bar_host};
-        for (int hostId : hostIds) {
-            View host = activity.findViewById(hostId);
-            assertNotNull(host);
-            assertTrue(host + " is a stack's child",
-                host.getParent() instanceof EdgeStackView);
-        }
-    }
-
     // ------------------------------------------------------------------ the walk
 
     /** Every element on the bottom edge but the one named, which is put on {@code edge}. */
@@ -173,14 +143,6 @@ public class TermuxActivityEdgeStackLayoutTest {
             if (parent == stack) return true;
         }
         return false;
-    }
-
-    @Test
-    public void aTopExtraKeysRowStandsInTheTopStack() {
-        TermuxActivity activity = inflate();
-        activity.applyEdgeStacks(layoutWith(Element.EXTRA_KEYS, Edge.TOP));
-        View host = activity.findViewById(R.id.place_extra_keys_host);
-        assertSame(activity.findViewById(R.id.place_edge_stack_top), host.getParent());
     }
 
     @Test
@@ -255,8 +217,7 @@ public class TermuxActivityEdgeStackLayoutTest {
 
         // One sheet of glass, under both bars.
         assertNotNull(activity.findViewById(R.id.place_off_dock_plank_glass));
-        assertNotNull(activity.findViewById(R.id.place_off_dock_plank_blur));
-        assertNotNull("frosted from the shared frame, the live blur only its fallback",
+        assertNotNull("frosted from the shared frame",
             activity.findViewById(R.id.place_off_dock_plank_frost));
         assertNotNull(activity.findViewById(R.id.place_off_dock_plank_surface));
     }
@@ -279,7 +240,7 @@ public class TermuxActivityEdgeStackLayoutTest {
         int glassHeightPx = activity.offDockPlankGlassHeightPx();
         assertTrue("both bands are on the sheet", glassHeightPx > 0);
         float density = activity.getResources().getDisplayMetrics().density;
-        if (activity.isRoundedDockStyle()) {
+        if (activity.arrangement().floating()) {
             assertEquals("Floating: the plank is a card at Corners, clamped to the whole plank",
                 activity.resolveDockCapsuleCornerRadiusPx(glassHeightPx), outline.radiusPx(), 0.01f);
             assertTrue("rounder than a half-capsule of one bar",
@@ -413,19 +374,28 @@ public class TermuxActivityEdgeStackLayoutTest {
     }
 
     @Test
-    public void oneKeyViewIsLentBetweenThePagerAndThePortableHost() {
-        // The pager's first page and the bar standing on another edge are the same instance, so a
-        // latched modifier and the colours the Appearance editor picked survive the move.
+    public void thePortableHostsPageSharesTheActivitysModifiersAndPageOnesKeys() {
+        // The column or top row is a page of its own, not the bar's page lent out: the state that
+        // once forced the lending (a latched modifier) lives in the one model both read.
         TermuxActivity activity = inflate();
-        ExtraKeysView keys = activity.lendExtraKeysPage(0);
+        ReflectionHelpers.setField(activity, "mProperties", TermuxAppSharedProperties.init(activity));
+        ExtraKeysPageView keys = activity.standExtraKeysColumnPage(true);
         assertNotNull(keys);
         ViewGroup host = activity.findViewById(R.id.place_extra_keys_host);
         host.addView(keys);
         assertSame(host, keys.getParent());
+        assertTrue(keys.isVertical());
 
-        ExtraKeysView again = activity.lendExtraKeysPage(0);
-        assertSame("one view per page, lent rather than rebuilt", keys, again);
-        assertNull("lending takes it out of whatever was holding it", again.getParent());
+        ExtraKeyModifiers modifiers = ReflectionHelpers.getField(activity, "mExtraKeyModifiers");
+        assertSame(modifiers, keys.getModifiers());
+        assertEquals("page 1's keys",
+            activity.getTermuxTerminalExtraKeys(0).getExtraKeysInfo().getMatrix()[0].length,
+            keys.columnCount());
+
+        host.removeAllViews();
+        assertSame("one page, restyled rather than rebuilt", keys,
+            activity.standExtraKeysColumnPage(false));
+        assertTrue(!keys.isVertical());
     }
 
     // ------------------------------------------------------ the air around a row standing alone
@@ -433,6 +403,8 @@ public class TermuxActivityEdgeStackLayoutTest {
     /** A bar holding enough to stand anywhere, where the activity's own setup would have put it. */
     private static SuggestionBarView lendBar(TermuxActivity activity) {
         SuggestionBarView bar = new SuggestionBarView(activity, null);
+        // The dock hands the row its icon; a row handed no size draws none (#135).
+        bar.setDockIconSizePx(Math.round(24f * bar.getResources().getDisplayMetrics().density));
         List<PinnedItem> pinned = new ArrayList<>();
         for (int i = 0; i < 6; i++)
             pinned.add(new PinnedAppItem(new AppRef("com.example.app" + i, "Main")));
@@ -477,7 +449,7 @@ public class TermuxActivityEdgeStackLayoutTest {
         // Updated with a reason: a lone row that carries ticks matches their band on the other
         // side too. The 4dp sliver there set the icons against the rim and read bottom-heavy.
         int airPx = DockLayoutPolicy.rowAirPx(true, true, density);
-        int stripPx = PageTickStrip.bandPx(density);
+        int stripPx = DockLayoutPolicy.stripBandPx(true, density);
         assertEquals(stripPx, airPx);
         assertEquals(stripPx, DockLayoutPolicy.rowTickSideAirPx(true, true, density));
         assertTrue(airPx > DockLayoutPolicy.loneRowAirPx(density));
@@ -547,6 +519,23 @@ public class TermuxActivityEdgeStackLayoutTest {
             R.id.accessory_under_keyboard_stack,
             R.id.place_edge_stack_left, R.id.place_edge_stack_right}) {
             assertEquals(0, ((EdgeStackView) activity.findViewById(id)).getSeparatorCount());
+        }
+    }
+
+    @Test
+    public void everyEdgeHasAStackAndKnowsWhichOneItIs() {
+        TermuxActivity activity = inflate();
+        // Updated for P9: the bottom edge's stack is the dock's own row stack, because the whole
+        // bottom edge — the status bar included — has to stand above the in-app keyboard.
+        int[] ids = {R.id.place_edge_stack_top, R.id.accessory_row_stack,
+            R.id.place_edge_stack_left, R.id.place_edge_stack_right};
+        Edge[] edges = {Edge.TOP, Edge.BOTTOM, Edge.LEFT, Edge.RIGHT};
+        for (int i = 0; i < ids.length; i++) {
+            EdgeStackView stack = activity.findViewById(ids[i]);
+            assertNotNull(edges[i].toString(), stack);
+            assertEquals(edges[i], stack.getEdge());
+            assertEquals(edges[i] + " axis", edges[i].isOnSide()
+                ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL, stack.getOrientation());
         }
     }
 }

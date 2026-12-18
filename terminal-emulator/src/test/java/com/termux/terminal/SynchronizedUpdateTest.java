@@ -4,6 +4,8 @@ package com.termux.terminal;
  * Synchronized output, private mode 2026: while it is set the client is not told about screen
  * changes, so a program that repaints in several writes shows one finished frame. The hold is
  * bounded, because a program that dies between "begin" and "end" must not leave the pane frozen.
+ *
+ * <p>{@link GhosttySynchronizedUpdateTest} runs every case here on the Ghostty core too.
  */
 public class SynchronizedUpdateTest extends TerminalTestCase {
 
@@ -53,6 +55,22 @@ public class SynchronizedUpdateTest extends TerminalTestCase {
             && remaining <= TerminalEmulator.SYNCHRONIZED_UPDATE_TIMEOUT_MILLIS);
     }
 
+    /**
+     * A frame carrying a picture over a slow link takes several hundred milliseconds; the hold must
+     * outlast it (Ghostty holds for a second), or the gap between frames is painted.
+     */
+    public void testHoldOutlastsASlowFrame() {
+        withTerminalSized(5, 3);
+        assertEquals(1000, TerminalEmulator.SYNCHRONIZED_UPDATE_TIMEOUT_MILLIS);
+        enterString("\033[?2026h");
+        int before = mOutput.screenChanges;
+        enterString("abc");
+        assertTrue("Still held right after it began", mTerminal.isScreenUpdateHeld());
+        long remaining = mTerminal.screenUpdateHoldRemainingMillis();
+        assertTrue("Remaining=" + remaining, remaining > 800);
+        assertEquals("Nothing delivered before the hold runs out", before, mOutput.screenChanges);
+    }
+
     /** DECRQM: 1 while held, 2 once it is not. */
     public void testDecrqmReportsTheMode() {
         withTerminalSized(5, 3);
@@ -81,6 +99,30 @@ public class SynchronizedUpdateTest extends TerminalTestCase {
         assertEquals("held", mTerminal.getTitle());
     }
 
+    /** Setting the mode again inside a hold keeps the one hold; one reset ends it and redraws once. */
+    public void testSettingTheModeAgainKeepsOneHold() {
+        withTerminalSized(5, 3);
+        enterString("\033[?2026h");
+        enterString("a\033[?2026hb");
+        assertTrue(mTerminal.isScreenUpdateHeld());
+        int before = mOutput.screenChanges;
+
+        enterString("\033[?2026l");
+        assertFalse(mTerminal.isScreenUpdateHeld());
+        assertEquals("Exactly one update on release", before + 1, mOutput.screenChanges);
+        assertLineIs(0, "ab   ");
+    }
+
+    /** A full reset from the program (RIS) ends the hold too. */
+    public void testRisEndsTheHold() {
+        withTerminalSized(5, 3);
+        enterString("\033[?2026habc");
+        assertTrue(mTerminal.isScreenUpdateHeld());
+        enterString("\033c");
+        assertFalse(mTerminal.isScreenUpdateHeld());
+        assertLineIs(0, "     ");
+    }
+
     /** A terminal reset drops the hold along with the rest of the mode state. */
     public void testResetClearsTheHold() {
         withTerminalSized(5, 3);
@@ -88,5 +130,18 @@ public class SynchronizedUpdateTest extends TerminalTestCase {
         assertTrue(mTerminal.isScreenUpdateHeld());
         mTerminal.reset();
         assertFalse(mTerminal.isScreenUpdateHeld());
+    }
+
+    /** A resize ends the hold and draws, as kitty and Ghostty do (ADR 0019). */
+    public void testAResizeEndsTheHold() {
+        withTerminalSized(5, 3);
+        enterString("\033[?2026h");
+        assertTrue(mTerminal.isScreenUpdateHeld());
+        mTerminal.resize(7, 4, 10, 20);
+        assertFalse("the resize ended the hold", mTerminal.isScreenUpdateHeld());
+        // Only an actual resize does: the same size is no resize.
+        enterString("\033[?2026h");
+        mTerminal.resize(7, 4, 10, 20);
+        assertTrue(mTerminal.isScreenUpdateHeld());
     }
 }

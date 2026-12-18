@@ -168,6 +168,45 @@ public class TaiFunctionModelsTest {
         assertEquals(Source.PICK, tier1.resolve(TaiFunction.APP_CATEGORIES).source);
     }
 
+    @Test
+    public void tier1AutomaticServesAnInstalledChatModelForTheAssistant() {
+        install(E2B, E2B_BYTES, TaiModelSpec.CAPABILITY_TEXT_CHAT);
+        TaiFunctionModels tier1 = models(env(4, 34, GpuPath.YES));
+        Resolution assistant = tier1.resolve(TaiFunction.ASSISTANT);
+        assertEquals(E2B, assistant.modelId);
+        assertEquals(Source.AUTOMATIC, assistant.source);
+        assertEquals(E2B, tier1.resolve(TaiFunction.DAWN_CHAT).modelId);
+    }
+
+    @Test
+    public void tier1AutomaticPicksTheSmallerOfTwoInstalledChatModels() {
+        install(E4B, E4B_BYTES, TaiModelSpec.CAPABILITY_TEXT_CHAT);
+        install("zeta", 1_000L, TaiModelSpec.CAPABILITY_TEXT_CHAT);
+        install("alpha", 1_000L, TaiModelSpec.CAPABILITY_TEXT_CHAT);
+        assertEquals("alpha", models(env(4, 34, GpuPath.YES)).resolve(TaiFunction.ASSISTANT).modelId);
+    }
+
+    @Test
+    public void tier1AutomaticWithNoChatModelStaysNotSet() {
+        install(TaiModelCatalog.EMBEDDING_GEMMA_300M_ID, 200L, TaiModelSpec.CAPABILITY_TEXT_EMBEDDINGS);
+        Resolution assistant = models(env(4, 34, GpuPath.YES)).resolve(TaiFunction.ASSISTANT);
+        assertNull(assistant.modelId);
+        assertEquals(Source.NONE, assistant.source);
+    }
+
+    @Test
+    public void tier1ExplicitPickBeatsTheInstalledFallbackAndWithoutChoicesStay() {
+        installGemma();
+        TaiFunctionModels tier1 = models(env(4, 34, GpuPath.YES));
+        tier1.set(TaiFunction.ASSISTANT, E4B);
+        assertEquals(E4B, tier1.resolve(TaiFunction.ASSISTANT).modelId);
+        assertEquals(Source.PICK, tier1.resolve(TaiFunction.ASSISTANT).source);
+        assertEquals(WithoutModel.RAW_TEXT, tier1.resolve(TaiFunction.TIDY_DICTATION).without);
+        assertNull(tier1.resolve(TaiFunction.TIDY_DICTATION).modelId);
+        assertEquals(WithoutModel.OFF, tier1.resolve(TaiFunction.APP_CATEGORIES).without);
+        assertNull(tier1.resolve(TaiFunction.APP_CATEGORIES).modelId);
+    }
+
     // ------------------------------------------------------------------------- off and remote
 
     @Test
@@ -361,56 +400,12 @@ public class TaiFunctionModelsTest {
     }
 
     @Test
-    public void aRemotePickResolvesToTheRemoteModelWhenTheProviderIsSetUp() {
-        installGemma();
-        TaiFunctionModels models = withRemote(env(12, 34, GpuPath.YES), true, true);
-        models.set(TaiFunction.APP_CATEGORIES, "remote/big-model");
-        Resolution resolution = models.resolve(TaiFunction.APP_CATEGORIES);
-        assertTrue(resolution.isRemote());
-        assertEquals("remote/big-model", resolution.remoteModel);
-        assertEquals("remote/big-model", resolution.requestModel());
-        assertEquals("remote/big-model", resolution.modelId);
-        assertNull(resolution.accelerator);
-        assertFalse(resolution.warnBackground);
-    }
-
-    @Test
-    public void aRemotePickWithNoProviderFallsToAutomatic() {
-        installGemma();
-        TaiFunctionModels models = withRemote(env(12, 34, GpuPath.YES), false, true);
-        models.set(TaiFunction.TIDY_DICTATION, "remote/gone");
-        Resolution resolution = models.resolve(TaiFunction.TIDY_DICTATION);
-        assertFalse(resolution.isRemote());
-        assertEquals(E2B, resolution.modelId);
-        assertEquals(Source.AUTOMATIC, resolution.source);
-    }
-
-    @Test
     public void aRemotePickIsIgnoredByTheFunctionsThatRunNoChatModel() {
         install("whisper-acft-small", 100L, TaiModelSpec.CAPABILITY_SPEECH_TO_TEXT);
         TaiFunctionModels models = withRemote(env(12, 34, GpuPath.YES), true, true);
         models.set(TaiFunction.VOICE_TYPING, "remote/x");
         assertFalse(models.resolve(TaiFunction.VOICE_TYPING).isRemote());
         assertEquals("whisper-acft-small", models.resolve(TaiFunction.VOICE_TYPING).modelId);
-    }
-
-    @Test
-    public void categoriesResolveToE2bOnTierTwoAndE4bOnTierThree() {
-        installGemma();
-        Resolution tier2 = models(env(12, 34, GpuPath.YES)).resolve(TaiFunction.APP_CATEGORIES);
-        assertEquals(E2B, tier2.modelId);
-        assertEquals("gpu", tier2.accelerator);
-        assertEquals(E4B, models(env(16, 34, GpuPath.YES)).resolve(TaiFunction.APP_CATEGORIES).modelId);
-    }
-
-    @Test
-    public void offAndRawTextAreTheWithoutModelChoices() {
-        Env tier1 = env(4, 34, GpuPath.YES);
-        Resolution categories = models(tier1).resolve(TaiFunction.APP_CATEGORIES);
-        assertNull(categories.modelId);
-        assertFalse(categories.isRemote());
-        assertEquals(WithoutModel.OFF, categories.without);
-        assertEquals(WithoutModel.RAW_TEXT, models(tier1).resolve(TaiFunction.TIDY_DICTATION).without);
     }
 
     @Test

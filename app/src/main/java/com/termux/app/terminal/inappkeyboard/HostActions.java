@@ -3,7 +3,62 @@ package com.termux.app.terminal.inappkeyboard;
 /** Activity-owned actions that do not belong in terminal input dispatch. */
 public interface HostActions {
 
+    /**
+     * Offer a keyboard chord to the user's key bindings, as the key event a hardware keyboard
+     * would have produced. Returns true when a binding ran or took the stroke as the start of a
+     * sequence, so the key must not also type anywhere. Hosts without bindings decline.
+     */
+    default boolean offerBindingChord(@androidx.annotation.NonNull android.view.KeyEvent down) {
+        return false;
+    }
+
+    /**
+     * Offer a key pressed under the Trmx key to the leader's bindings, as the key event with only
+     * the modifiers held beside the Trmx key. True when a binding took it; false when nothing is
+     * bound to it, and the key goes on without the Trmx key (which no app ever receives).
+     */
+    default boolean offerLeaderKey(@androidx.annotation.NonNull android.view.KeyEvent down) {
+        return false;
+    }
+
+    /**
+     * A key the launcher's keyboard is about to send to the terminal, offered to Workspace Trackpad
+     * mode first (its double Esc leaves the mode). True when the mode took it; the keyboard then
+     * offers the matching release too and sends nothing.
+     */
+    default boolean offerTrackpadKey(@androidx.annotation.NonNull android.view.KeyEvent event) {
+        return false;
+    }
+
+    /** Enter from the launcher's keyboard, offered to an empty Workspace (it opens a terminal). */
+    default boolean offerEnterToEmptyWorkspace(@androidx.annotation.NonNull android.view.KeyEvent event) {
+        return false;
+    }
+
+    /**
+     * A typed character the terminal has no session to take (Home under Trmx), offered to the
+     * overlays' code point channel, where typing on Home opens the palette. Only reached when the
+     * terminal view cannot deliver it to its client; otherwise the view offers it itself. True
+     * when an overlay took it.
+     */
+    default boolean offerCodePointToOverlays(int codePoint, boolean ctrl) {
+        return false;
+    }
+
+    /** The Trmx key is held down (show the bindings) or let go after a hold. */
+    default void onTrmxKeyHeld(boolean held) {
+    }
+
+    /** True while a multi-stroke binding is waiting for its next stroke. */
+    default boolean isBindingSequencePending() {
+        return false;
+    }
+
+    /** The paste key: a fresh screenshot the keyboard offers, or else the clipboard. */
     void paste();
+
+    /** Plain paste, what a modifier makes of the paste key: always the clipboard. */
+    default void pasteClipboard() { paste(); }
 
     void copySelection();
 
@@ -22,6 +77,12 @@ public interface HostActions {
     void requestNumericLayout();
 
     void requestGreekMathLayout();
+
+    /** The full QWERTY pad, from the {@code abc+} key (MadameLabs fork). */
+    default void requestFullLayout() {}
+
+    /** The #+= symbols pad, from the layouts key (MadameLabs fork). */
+    default void requestSymbolsLayout() {}
 
     void requestForwardLayout();
 

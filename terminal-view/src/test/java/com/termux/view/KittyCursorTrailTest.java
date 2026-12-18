@@ -80,6 +80,54 @@ public class KittyCursorTrailTest {
         assertTrue(otherPane.needsRender());
     }
 
+    /**
+     * Focus moving to another pane after the trail has sat idle: no cursor moved, so the time since
+     * the last frame is long, and the trail must still travel rather than land in one frame.
+     */
+    @Test
+    public void moveIntoAnotherPaneAfterIdleStillTravels() {
+        KittyCursorTrail.Config cfg = config(0, 2, 2);
+        KittyCursorTrail trail = new KittyCursorTrail();
+        trail.update(0L, 0f, 0f, CELL_W, CELL_H, true, 0L, false, 7L, CELL_W, CELL_H, cfg);
+        trail.update(16L, 0f, 0f, CELL_W, CELL_H, true, 0L, false, 7L, CELL_W, CELL_H, cfg);
+        // Five seconds later the other pane takes focus; its cursor last moved long ago.
+        assertTrue(trail.update(5000L, 20 * CELL_W, 0f, 21 * CELL_W, CELL_H, true, 100L, false, 8L,
+            CELL_W, CELL_H, cfg));
+        assertTrue(trail.moveStartedOnLastUpdate());
+        assertTrue(trail.needsRender());
+        assertTrue(trail.cornerX(0) > CELL_W);
+        assertTrue(trail.cornerX(0) < 21 * CELL_W - 1f);
+    }
+
+    /** Reaching a pane whose cursor is hidden, the trail is gone at once, however short the step. */
+    @Test
+    public void moveIntoAPaneWithAHiddenCursorVanishesAtOnce() {
+        KittyCursorTrail.Config cfg = config(0, 2, 2);
+        KittyCursorTrail trail = new KittyCursorTrail();
+        trail.update(0L, 0f, 0f, CELL_W, CELL_H, true, 0L, false, 7L, CELL_W, CELL_H, cfg);
+        trail.update(2000L, 0f, 0f, CELL_W, CELL_H, true, 0L, false, 7L, CELL_W, CELL_H, cfg);
+        assertEquals(1f, trail.opacity(), 0f);
+        trail.update(7000L, 20 * CELL_W, 0f, 21 * CELL_W, CELL_H, false, 100L, false, 8L,
+            CELL_W, CELL_H, cfg);
+        assertEquals(0f, trail.opacity(), 0f);
+    }
+
+    /**
+     * Two panes with their cursors on the same spot (tabs in one place): the hand-over moves no
+     * edge, and the next key typed in the new pane is still a small move, not a change of pane.
+     */
+    @Test
+    public void ownerFollowsAHandOverThatMovesNoEdge() {
+        KittyCursorTrail.Config cfg = config(0, 2, 2);
+        KittyCursorTrail trail = new KittyCursorTrail();
+        trail.update(0L, 0f, 0f, CELL_W, CELL_H, true, 0L, false, 7L, CELL_W, CELL_H, cfg);
+        trail.update(16L, 0f, 0f, CELL_W, CELL_H, true, 0L, false, 8L, CELL_W, CELL_H, cfg);
+        trail.update(32L, CELL_W, 0f, 2 * CELL_W, CELL_H, true, 32L, false, 8L,
+            CELL_W, CELL_H, cfg);
+        assertFalse(trail.moveStartedOnLastUpdate());
+        assertFalse(trail.needsRender());
+    }
+
     /** Until {@code cursor_trail}'s delay elapses, the target must not move at all. */
     @Test
     public void delayGatesWhenTheTargetIsPickedUp() {
@@ -330,5 +378,58 @@ public class KittyCursorTrailTest {
         trail.update(32L, 20 * CELL_W, 0f, 21 * CELL_W, CELL_H, true, 0L, false, CELL_W, CELL_H, cfg);
         assertFalse(trail.moveStartedOnLastUpdate());
         assertEquals(trail.cornerX(0), trail.prevCornerX(0), 1e-6f);
+    }
+
+    /**
+     * Typing while a trail is still settling: each keystroke moves the cursor one cell, inside the
+     * start threshold, so it must not smear from the old cell. kitty tests the threshold only while
+     * the trail is settled, and a one-cell smear takes longer to settle (about 0.2 s) than the gap
+     * between keys, so after one long move (a newline) every following key drew the cursor a cell
+     * behind for about 0.15 s. The move carries the corners with it instead.
+     */
+    @Test
+    public void typingDuringALiveTrailDoesNotSmearEachCell() {
+        KittyCursorTrail trail = new KittyCursorTrail();
+        KittyCursorTrail.Config cfg = config(10, 2, 2);
+        float top = 5 * CELL_H;
+        trail.update(0L, 40 * CELL_W, top, 41 * CELL_W, top + CELL_H, true, -1000L, false, CELL_W, CELL_H, cfg);
+        // Enter: the cursor drops to the start of the next row, a real trail.
+        top += CELL_H;
+        long moved = 1000L;
+        int col = 0;
+        long now = moved;
+        for (int key = 0; key < 10; key++) {
+            long next = moved + 150L;
+            for (; now < next; now += 8L) {
+                trail.update(now, col * CELL_W, top, (col + 1) * CELL_W, top + CELL_H, true, moved, false,
+                    CELL_W, CELL_H, cfg);
+            }
+            assertTrue("a newline's trail is still settling when the next key lands", key > 0 || trail.needsRender());
+            col++;
+            moved = now;
+            // The frame that picks the move up, past the 10 ms delay.
+            now += 16L;
+            trail.update(now, col * CELL_W, top, (col + 1) * CELL_W, top + CELL_H, true, moved, false,
+                CELL_W, CELL_H, cfg);
+            assertFalse("a one-cell move is not a trail", trail.moveStartedOnLastUpdate());
+            float trailingLag = (col * CELL_W - trail.cornerX(3)) / CELL_W;
+            assertTrue("key " + key + ": the trailing edge is " + trailingLag + " cells behind",
+                trailingLag < 0.25f);
+        }
+    }
+
+    /** A one-cell move during a long move's trail carries it along rather than cutting it short. */
+    @Test
+    public void aSmallMoveDuringALongTrailKeepsTheTrail() {
+        KittyCursorTrail trail = new KittyCursorTrail();
+        KittyCursorTrail.Config cfg = config(0, 2, 2);
+        trail.update(0L, 0f, 0f, CELL_W, CELL_H, true, 0L, false, CELL_W, CELL_H, cfg);
+        trail.update(16L, 20 * CELL_W, 0f, 21 * CELL_W, CELL_H, true, 0L, false, CELL_W, CELL_H, cfg);
+        float lagBefore = 20 * CELL_W - trail.cornerX(3);
+        assertTrue(lagBefore > 2 * CELL_W);
+        trail.update(16L, 21 * CELL_W, 0f, 22 * CELL_W, CELL_H, true, 0L, false, CELL_W, CELL_H, cfg);
+        assertTrue(trail.needsRender());
+        assertEquals(lagBefore, 21 * CELL_W - trail.cornerX(3), 1e-3f);
+        assertEquals("no streak across the small move itself", trail.cornerX(3), trail.prevCornerX(3), 1e-3f);
     }
 }

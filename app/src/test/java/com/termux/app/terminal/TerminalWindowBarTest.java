@@ -29,6 +29,57 @@ import static org.junit.Assert.assertTrue;
 public class TerminalWindowBarTest {
 
     @Test
+    public void aMinimisedChipWearsASolidDotInItsTopEndCorner() {
+        android.content.Context context = ApplicationProvider.getApplicationContext();
+        TextView chip = new TextView(context);
+        chip.setTextColor(android.graphics.Color.argb(148, 200, 200, 200));
+        MinimisedDotDrawable.wear(chip, true);
+        android.graphics.drawable.Drawable dot = chip.getForeground();
+        assertTrue(dot instanceof MinimisedDotDrawable);
+        assertSame(dot, wearAgain(chip));
+        chip.measure(android.view.View.MeasureSpec.makeMeasureSpec(120, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(40, android.view.View.MeasureSpec.EXACTLY));
+        chip.layout(0, 0, 120, 40);
+        final float[] circle = new float[4];
+        final int[] drawn = {0};
+        chip.draw(new android.graphics.Canvas() {
+            @Override public void drawCircle(float cx, float cy, float r,
+                                             android.graphics.Paint paint) {
+                drawn[0]++;
+                circle[0] = cx; circle[1] = cy; circle[2] = r; circle[3] = paint.getAlpha();
+            }
+        });
+        assertEquals(1, drawn[0]);
+        assertFalse(dot.getBounds().isEmpty());
+        float density = context.getResources().getDisplayMetrics().density;
+        assertEquals(TerminalWindowBar.WindowItem.MINIMISED_DOT_DP * density / 2f, circle[2], 0.01f);
+        assertTrue(circle[0] > 60f && circle[1] < 20f);
+        assertEquals(255f, circle[3], 0f);
+        MinimisedDotDrawable.wear(chip, false);
+        assertEquals(null, chip.getForeground());
+    }
+
+    private static android.graphics.drawable.Drawable wearAgain(TextView chip) {
+        MinimisedDotDrawable.wear(chip, true);
+        return chip.getForeground();
+    }
+
+    @Test
+    public void aMinimisedFloatsChipIsDimmedAndSurvivesTheCopies() {
+        TerminalWindowBar.WindowItem open = new TerminalWindowBar.WindowItem("~", "home")
+            .withHomeFloat(0, "Home float, page 1");
+        TerminalWindowBar.WindowItem parked = open.withMinimised(true);
+        org.junit.Assert.assertEquals(1f, open.restAlpha(), 0f);
+        org.junit.Assert.assertEquals(TerminalWindowBar.WindowItem.MINIMISED_ALPHA,
+            parked.restAlpha(), 0f);
+        org.junit.Assert.assertNotEquals("the dot is part of what a chip draws", open, parked);
+        org.junit.Assert.assertTrue(parked.withBusy(true).withAttention(true).withDone(true)
+            .withProgress(5, false).withIcon(null).minimised);
+        org.junit.Assert.assertSame(parked, parked.withMinimised(true));
+        org.junit.Assert.assertFalse(parked.withMinimised(false).minimised);
+    }
+
+    @Test
     public void setWindows_marksSelectionAndDispatchesClicks() {
         TerminalWindowBar bar = new TerminalWindowBar(ApplicationProvider.getApplicationContext(), null);
         assertTrue(bar.getClipToPadding());
@@ -90,7 +141,7 @@ public class TerminalWindowBarTest {
         assertEquals(add.getPaddingTop(), add.getPaddingBottom());
         assertEquals(add.getHeight() / 2f, (add.getTop() + add.getBottom()) / 2f, .01f);
         assertEquals(add.getDrawable().getIntrinsicWidth(), add.getDrawable().getIntrinsicHeight());
-        assertEquals(Math.round(10f * bar.getResources().getDisplayMetrics().density),
+        assertEquals(Math.round(TerminalWindowBar.WINDOW_ICON_DP * bar.getResources().getDisplayMetrics().density),
             add.getDrawable().getIntrinsicWidth());
         assertEquals(0f, add.getTranslationY(), .01f);
     }
@@ -181,8 +232,12 @@ public class TerminalWindowBarTest {
         assertEquals("work", ((TextView) tabs.getChildAt(1)).getText().toString());
     }
 
+    /**
+     * A window that is working and asking wears the ask: the mark tints the chip instead of the
+     * breath, so it holds still and costs no frames, and the breath comes back once it is seen.
+     */
     @Test
-    public void attentionAndBusyBothShow_onTheCornerAndOnTheOutline() {
+    public void aBellOutranksTheBreathAndHandsItBackOnceSeen() {
         TerminalWindowBar.WindowItem both = new TerminalWindowBar.WindowItem("home", "home")
             .withBusy(true).withAttention(true);
         assertTrue(both.busy);
@@ -194,18 +249,54 @@ public class TerminalWindowBarTest {
         TerminalWindowBar bar = attachedBar();
         bar.setWindows(Arrays.asList(both), 0);
         LinearLayout tabs = (LinearLayout) bar.getChildAt(0);
-        // The label is the title alone either way; the bell has the corner and the ring has the
-        // outline, so a window that is working and asking now says both at once.
+        // The label is the title alone either way; the bell takes the whole chip, still.
         assertEquals("home", ((TextView) tabs.getChildAt(0)).getText().toString());
         assertEquals(ChipWatermarkDrawable.Mark.ATTENTION, bar.chipWatermarkAt(0).mark());
         assertTrue(bar.chipWatermarkAt(0).busy());
-        assertTrue(bar.isBusyAnimationRunning());
+        assertFalse(bar.chipWatermarkAt(0).breathing());
+        assertFalse("a marked chip is static", TerminalWindowBar.needsClock(both));
+        assertFalse(bar.isBusyAnimationRunning());
 
-        // Acknowledged, the corner clears and the ring keeps turning.
+        // Lazy mode's working tint gives way to the mark the same way.
+        bar.setLazyMode(true);
+        assertFalse(bar.chipWatermarkAt(0).workingTint());
+        bar.setLazyMode(false);
+
+        // Acknowledged, the mark clears and the breath comes back.
         bar.setWindows(Arrays.asList(both.withAttention(false)), 0);
         assertEquals(ChipWatermarkDrawable.Mark.NONE, bar.chipWatermarkAt(0).mark());
         assertTrue(bar.chipWatermarkAt(0).busy());
+        assertTrue(bar.chipWatermarkAt(0).breathing());
+        assertTrue(TerminalWindowBar.needsClock(both.withAttention(false)));
         assertTrue(bar.isBusyAnimationRunning());
+    }
+
+    /**
+     * Each mark tints the chip in its own colour: done in the done colour and filled, attention in
+     * the attention colour and filled, and a failure in the attention colour as an edge alone — the
+     * hollow form is all that tells it from a window asking for the user.
+     */
+    @Test
+    public void eachMarkWearsItsColourAndOnlyAFailureGoesUnfilled() {
+        assertFalse(ChipWatermarkDrawable.Mark.NONE.filled());
+        assertTrue(ChipWatermarkDrawable.Mark.ATTENTION.filled());
+        assertTrue(ChipWatermarkDrawable.Mark.DONE.filled());
+        assertFalse(ChipWatermarkDrawable.Mark.FAILED.filled());
+
+        TerminalWindowBar bar = attachedBar();
+        TerminalWindowBar.WindowItem item = new TerminalWindowBar.WindowItem("build", "build");
+        bar.setWindows(Arrays.asList(item.withAttention(true), item.withDone(true),
+            item.withDone(true, true)), 0);
+        ChipWatermarkDrawable attention = bar.chipWatermarkAt(0);
+        ChipWatermarkDrawable done = bar.chipWatermarkAt(1);
+        ChipWatermarkDrawable failed = bar.chipWatermarkAt(2);
+        assertEquals(ChipWatermarkDrawable.Mark.ATTENTION, attention.mark());
+        assertEquals(ChipWatermarkDrawable.Mark.DONE, done.mark());
+        assertEquals(ChipWatermarkDrawable.Mark.FAILED, failed.mark());
+        assertTrue("done is not the attention colour", done.markColor() != attention.markColor());
+        assertEquals(attention.markColor(), failed.markColor());
+        // None of the three asks the bar for frames.
+        assertFalse(bar.isBusyAnimationRunning());
     }
 
     /**
@@ -435,6 +526,17 @@ public class TerminalWindowBarTest {
         assertEquals(ProcessGlyphs.DEFAULT, TerminalWindowBar.glyphOf(unknown.label));
     }
 
+    /** "termi…ser" names nothing: terminal-browser keeps its whole name, under a globe. */
+    @Test
+    public void terminalBrowserWearsItsWholeNameAndTheGlobe() {
+        TerminalWindowBar.WindowItem browser =
+            TerminalWindowBar.itemForForegroundProcess("terminal-browser", null);
+        assertEquals(new String(Character.toChars(0xF059F)), TerminalWindowBar.glyphOf(browser.label));
+        assertEquals("terminal-browser", TerminalWindowBar.titleOf(browser.label));
+        // Every other long name is still cut to nine.
+        assertEquals("some-…ool", TerminalWindowBar.truncateProcess("some-long-tool"));
+    }
+
     /**
      * A shell that reports a percentage gets a filling ring rather than a turning one, so nothing
      * needs frames — and the number is spoken, since the ring cannot be.
@@ -528,12 +630,12 @@ public class TerminalWindowBarTest {
     }
 
     /**
-     * The turning arc used to be driven by a ValueAnimator, so it redrew every working pill once
-     * per vsync — 154 times a turn on a 120 Hz panel, and a Choreographer callback every frame for
-     * as long as any shell was working. It now runs on a clock of its own at about 30 a second.
+     * The working ring used to be driven by a ValueAnimator, so it redrew every working pill once
+     * per vsync, a Choreographer callback every frame for as long as any shell was working. The
+     * breath runs on a clock of its own, four steps a second.
      */
     @Test
-    public void aTurningRingRedrawsOnItsOwnClockRatherThanEveryVsync() {
+    public void aBreathingChipRedrawsOnItsOwnClockRatherThanEveryVsync() {
         TerminalWindowBar bar = attachedBar();
         bar.setWindows(Arrays.asList(
             new TerminalWindowBar.WindowItem("home", "home", true)), 0);
@@ -541,18 +643,19 @@ public class TerminalWindowBarTest {
         int before = bar.mRingRedraws;
 
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
-            .idleFor(com.termux.app.statusbar.WindowActivityRing.SPIN_MS,
+            .idleFor(4000L,
                 java.util.concurrent.TimeUnit.MILLISECONDS);
 
         int redraws = bar.mRingRedraws - before;
-        assertTrue("one turn cost " + redraws + " redraws", redraws >= 30 && redraws <= 45);
+        // Four seconds at 4 Hz is about sixteen steps; vsync would be hundreds.
+        assertTrue("4 s cost " + redraws + " redraws", redraws >= 14 && redraws <= 18);
 
         // And it stops with the work, rather than ticking on behind an idle row.
         bar.setWindows(Arrays.asList(new TerminalWindowBar.WindowItem("home", "home")), 0);
         assertFalse(bar.isBusyAnimationRunning());
         int settled = bar.mRingRedraws;
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
-            .idleFor(com.termux.app.statusbar.WindowActivityRing.SPIN_MS,
+            .idleFor(4000L,
                 java.util.concurrent.TimeUnit.MILLISECONDS);
         assertEquals(settled, bar.mRingRedraws);
     }
@@ -989,6 +1092,59 @@ public class TerminalWindowBarTest {
         int rowHeight = Math.round(24f * bar.getResources().getDisplayMetrics().density);
         bar.measure(exact(240), exact(rowHeight));
         bar.layout(0, 0, 240, rowHeight);
+    }
+
+    @Test
+    public void markFollowsProgramStatusBeforeAnythingElse() {
+        TerminalWindowBar.WindowItem busyBell = new TerminalWindowBar.WindowItem("a", "a", true, true)
+            .withDone(true, true);
+        assertEquals(ChipWatermarkDrawable.Mark.ATTENTION, TerminalWindowBar.markFor(busyBell));
+        assertEquals(ChipWatermarkDrawable.Mark.NONE, TerminalWindowBar.markFor(
+            busyBell.withStatus(status(TerminalWindowBar.WindowItem.Status.Kind.WORKING))));
+        assertEquals(ChipWatermarkDrawable.Mark.ATTENTION, TerminalWindowBar.markFor(
+            new TerminalWindowBar.WindowItem("a", "a").withStatus(
+                status(TerminalWindowBar.WindowItem.Status.Kind.BLOCKED))));
+        assertEquals(ChipWatermarkDrawable.Mark.FAILED, TerminalWindowBar.markFor(
+            new TerminalWindowBar.WindowItem("a", "a").withStatus(
+                status(TerminalWindowBar.WindowItem.Status.Kind.ERROR))));
+        assertEquals(ChipWatermarkDrawable.Mark.DONE, TerminalWindowBar.markFor(
+            new TerminalWindowBar.WindowItem("a", "a").withStatus(
+                status(TerminalWindowBar.WindowItem.Status.Kind.DONE))));
+    }
+
+    @Test
+    public void markWithoutStatusIsUnchanged() {
+        assertEquals(ChipWatermarkDrawable.Mark.ATTENTION, TerminalWindowBar.markFor(
+            new TerminalWindowBar.WindowItem("a", "a", false, true)));
+        assertEquals(ChipWatermarkDrawable.Mark.DONE, TerminalWindowBar.markFor(
+            new TerminalWindowBar.WindowItem("a", "a").withDone(true, false)));
+        assertEquals(ChipWatermarkDrawable.Mark.NONE, TerminalWindowBar.markFor(
+            new TerminalWindowBar.WindowItem("a", "a")));
+    }
+
+    @Test
+    public void windowItemEqualityCoversStatus() {
+        TerminalWindowBar.WindowItem plain = new TerminalWindowBar.WindowItem("a", "a");
+        TerminalWindowBar.WindowItem working = plain.withStatus(
+            new TerminalWindowBar.WindowItem.Status(
+                TerminalWindowBar.WindowItem.Status.Kind.WORKING, "claude working"));
+        TerminalWindowBar.WindowItem same = plain.withStatus(
+            new TerminalWindowBar.WindowItem.Status(
+                TerminalWindowBar.WindowItem.Status.Kind.WORKING, "claude working"));
+        TerminalWindowBar.WindowItem other = plain.withStatus(
+            new TerminalWindowBar.WindowItem.Status(
+                TerminalWindowBar.WindowItem.Status.Kind.WORKING, "claude working 5%"));
+        assertFalse(plain.equals(working));
+        assertTrue(working.equals(same));
+        assertEquals(working.hashCode(), same.hashCode());
+        assertFalse(working.equals(other));
+        assertSame(plain, plain.withStatus(null));
+        assertSame(working, working.withStatus(same.status));
+    }
+
+    private static TerminalWindowBar.WindowItem.Status status(
+        TerminalWindowBar.WindowItem.Status.Kind kind) {
+        return new TerminalWindowBar.WindowItem.Status(kind, "x");
     }
 
     private static int exact(int size) {

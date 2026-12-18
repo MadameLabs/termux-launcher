@@ -26,14 +26,28 @@ public final class AppDrawerHorizontalPageAdapter
         AppDrawerAppCellView.ALLOW_CLICKS;
     @Nullable private AppDrawerDragController mDragController;
     private boolean mPickupEnabled;
+    /** The item index the arrow keys are on, or -1. */
+    private int mHighlightedPosition = AppDrawerSearchSelection.NONE;
+    /** Something a bind reads changed with no rebind yet; the next submission rebinds for it. */
+    private boolean mRebindOwed;
+    /** The Dock's {@code cellLookRevision} the pages were last bound at. */
+    private int mBoundLook = Integer.MIN_VALUE;
 
     public AppDrawerHorizontalPageAdapter(@Nullable SuggestionBarView dock) {
         mDock = dock;
         setHasStableIds(false);
     }
 
+    /** The same Dock with the same look, as every open hands it over, rebinds nothing. */
     public void setDock(@Nullable SuggestionBarView dock) {
+        if (mDock == dock && mBoundLook == AppDrawerSameList.lookOf(dock)) return;
         mDock = dock;
+        rebindAll();
+    }
+
+    private void rebindAll() {
+        mRebindOwed = false;
+        mBoundLook = AppDrawerSameList.lookOf(mDock);
         notifyDataSetChanged();
     }
 
@@ -43,15 +57,20 @@ public final class AppDrawerHorizontalPageAdapter
 
     public void setDragController(@Nullable AppDrawerDragController controller) {
         mDragController = controller;
-        notifyDataSetChanged();
+        rebindAll();
     }
 
     /** Set immediately before a list submission, so the submission remains the sole rebind. */
-    public void setPickupEnabled(boolean enabled) { mPickupEnabled = enabled; }
+    public void setPickupEnabled(boolean enabled) {
+        if (mPickupEnabled == enabled) return;
+        mPickupEnabled = enabled;
+        mRebindOwed = true;
+    }
 
     public void setMetrics(@NonNull AppDrawerHorizontalGridMetrics metrics) {
+        if (metrics.equals(mMetrics)) return;
         mMetrics = metrics;
-        notifyDataSetChanged();
+        rebindAll();
     }
 
     @Nullable
@@ -59,17 +78,55 @@ public final class AppDrawerHorizontalPageAdapter
         return mMetrics;
     }
 
-    public void submit(@NonNull List<LauncherAppEntry> entries) {
-        mEntries = new ArrayList<>(entries);
-        mItems = AppDrawerItemComposer.appsOnly(entries);
-        notifyDataSetChanged();
+    /** Sets the highlight ahead of a list submission, which is the sole rebind and so draws it. */
+    public void presetHighlight(int position) {
+        if (mHighlightedPosition == position) return;
+        mHighlightedPosition = position;
+        mRebindOwed = true;
     }
 
+    /** Moves the highlight, rebinding only the page(s) holding the old and new items. */
+    public void moveHighlight(int position) {
+        int old = mHighlightedPosition;
+        if (old == position) return;
+        mHighlightedPosition = position;
+        int oldPage = pageOf(old);
+        int newPage = pageOf(position);
+        if (oldPage >= 0) notifyItemChanged(oldPage);
+        if (newPage >= 0 && newPage != oldPage) notifyItemChanged(newPage);
+    }
+
+    /** The page an item index sits on, or -1 for none or out of range. */
+    public int pageOf(int position) {
+        if (position < 0 || position >= mItems.size()) return -1;
+        return position / Math.max(1, itemsPerPage());
+    }
+
+    public void submit(@NonNull List<LauncherAppEntry> entries) {
+        submitItems(AppDrawerItemComposer.appsOnly(entries));
+    }
+
+    /**
+     * The pages already showing these rows as they would bind now stay as they are; only a page
+     * holding a folder binds again, since a folder keeps its place while its apps change.
+     */
     public void submitItems(@NonNull List<AppDrawerItem> items) {
+        boolean repeat = !mRebindOwed && mBoundLook == AppDrawerSameList.lookOf(mDock)
+            && AppDrawerSameList.rows(mItems, items);
         mItems = new ArrayList<>(items);
         mEntries = new ArrayList<>();
         for (AppDrawerItem item : items) if (item.app != null) mEntries.add(item.app);
-        notifyDataSetChanged();
+        if (!repeat) {
+            rebindAll();
+            return;
+        }
+        int last = -1;
+        for (int i = 0; i < mItems.size(); i++) {
+            if (mItems.get(i).kind != AppDrawerItem.Kind.FOLDER) continue;
+            int page = pageOf(i);
+            if (page != last) notifyItemChanged(page);
+            last = page;
+        }
     }
 
     @NonNull
@@ -143,8 +200,15 @@ public final class AppDrawerHorizontalPageAdapter
             rootParams.height = pageHeight;
             holder.page.setLayoutParams(rootParams);
         }
-        holder.page.setColumnCount(columns);
-        holder.page.setRowCount(rows);
+        // A recycled page may hold cells placed for a larger grid. GridLayout checks every
+        // child's spec against a new count, so a shrink throws until the cells are re-placed:
+        // drop the counts, re-place the cells below, then set the new counts.
+        boolean regrid = holder.page.getColumnCount() != columns
+            || holder.page.getRowCount() != rows;
+        if (regrid) {
+            holder.page.setColumnCount(GridLayout.UNDEFINED);
+            holder.page.setRowCount(GridLayout.UNDEFINED);
+        }
         holder.ensureCapacity(capacity);
 
         int start = AppDrawerPageModel.startForPage(pagePosition, mItems.size(), capacity);
@@ -192,11 +256,16 @@ public final class AppDrawerHorizontalPageAdapter
                     mPickupEnabled ? mDragController : null);
                 if (mPickupEnabled && mDragController != null) mDragController.bindTarget(cell, item);
                 cell.setScrubAppearance('\0', '\0', 0f);
+                cell.setKeyboardHighlight(entryIndex == mHighlightedPosition);
             } else {
                 cell.unbind();
                 cell.setClickable(false);
                 cell.setVisibility(View.INVISIBLE);
             }
+        }
+        if (regrid) {
+            holder.page.setColumnCount(columns);
+            holder.page.setRowCount(rows);
         }
         prefetchPage(pagePosition + 1, capacity, metrics);
     }
@@ -234,6 +303,18 @@ public final class AppDrawerHorizontalPageAdapter
         if (!(holder instanceof PageHolder)) return null;
         PageHolder page = (PageHolder) holder;
         return page.cells.isEmpty() || mItems.isEmpty() ? null : page.cells.get(0).icon;
+    }
+
+    /** The icon of the cell showing item {@code position}, or null when its page is not bound. */
+    @Nullable
+    public View iconAt(@NonNull RecyclerView pager, int position) {
+        int page = pageOf(position);
+        if (page < 0) return null;
+        RecyclerView.ViewHolder holder = pager.findViewHolderForAdapterPosition(page);
+        if (!(holder instanceof PageHolder)) return null;
+        PageHolder pageHolder = (PageHolder) holder;
+        int cell = position % Math.max(1, itemsPerPage());
+        return cell < pageHolder.cells.size() ? pageHolder.cells.get(cell).icon : null;
     }
 
     public static final class PageHolder extends RecyclerView.ViewHolder {

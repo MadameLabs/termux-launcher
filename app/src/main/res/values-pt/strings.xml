@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE resources [
 <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
-<!ENTITY TERMUX_APP_NAME "Termux:Launcher">
+<!ENTITY TERMUX_APP_NAME "Trmx Launcher">
 <!ENTITY TERMUX_API_APP_NAME "Termux:API">
 <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
 ]>
@@ -32,8 +32,6 @@
     <string name="msg_max_terminals_reached">Feche sessões existentes antes de tentar novamente</string>
     <string name="title_rename_session">Renomear sessão</string>
     <string name="action_rename_session_confirm">Renomear</string>
-    <string name="title_create_named_session">Nova sessão de nome customizado</string>
-    <string name="action_create_named_session_confirm">Criar</string>
     <string name="action_toggle_soft_keyboard">Teclado</string>
     <string name="msg_enabling_terminal_toolbar">Habilitando a barra de ferramentas</string>
     <string name="msg_disabling_terminal_toolbar">Desabilitando a barra de ferramentas</string>
@@ -114,7 +112,6 @@
     <!-- Terminal View Margin Adjustment -->
     <!-- Terminal View Activity Remove Task -->
     <!-- Termux Style Preferences -->
-    <string name="termux_style_preferences_title">Aparência de &TERMUX_APP_NAME;</string>
     <!-- Background Category -->
     <!-- Background Image -->
     <!-- Termux:API App Preferences -->
@@ -124,13 +121,4 @@
     <!-- About Preference -->
     <!-- Donate Preference -->
     <string name="donate_preference_title">Doar</string>
-
-    <!-- Prompts padrao do pos-processamento de voz. Sao instrucoes para um modelo de
-         linguagem, nao rotulos de interface: ficam no idioma da pessoa porque instrucao e
-         ditado devem falar a mesma lingua. Todos sao editaveis na tela de configuracao. -->
-    <string name="voice_default_correction_prompt">Corrija a transcrição: remova hesitações, repetições e falsos inícios, e acerte a pontuação e a ortografia, com todos os acentos. Preserve o sentido, o idioma e o tom originais. Não acrescente nem remova informação.</string>
-    <string name="voice_default_shorten_prompt">Reescreva a transcrição com menos palavras, mantendo todos os fatos e o idioma original. Corte redação, nunca conteúdo: nada do que foi dito pode sumir.</string>
-    <string name="voice_default_emoji_prompt">Acrescente também emojis pertinentes, com moderação e apenas onde ajudarem a leitura. Nunca use emoji no lugar de uma palavra, e nunca acrescente um para dizer algo que não foi falado.</string>
-    <string name="voice_default_terminal_prompt">Converta a intenção descrita em uma única linha de comando de shell POSIX para Android/Termux. Responda apenas com o comando: sem crase, sem bloco de código, sem explicação e sem comentário. Se a intenção não descrever um comando, repita o texto recebido sem alteração.</string>
-    <string name="voice_default_output_prompt">Responda com o texto final que será inserido e nada mais: sem prefixo, sem aspas, sem marcação e sem qualquer comentário sobre a tarefa.</string>
 </resources>

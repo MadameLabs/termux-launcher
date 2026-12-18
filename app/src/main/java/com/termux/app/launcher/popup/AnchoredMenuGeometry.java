@@ -25,6 +25,16 @@ public final class AnchoredMenuGeometry {
     private AnchoredMenuGeometry() {
     }
 
+    /** Screen x to the host window's x, given the window's left edge on screen. */
+    public static int toWindowX(int screenX, int windowLeftOnScreen) {
+        return screenX - windowLeftOnScreen;
+    }
+
+    /** Screen y to the host window's y, given the window's top edge on screen. */
+    public static int toWindowY(int screenY, int windowTopOnScreen) {
+        return screenY - windowTopOnScreen;
+    }
+
     /** dp -> px with the host's density, rounded the same way the launcher's views round it. */
     public static int dp(float density, int value) {
         return Math.round(value * density);
@@ -41,6 +51,19 @@ public final class AnchoredMenuGeometry {
 
     public static int maxHeight(int screenH, float density) {
         return Math.min(screenH - dp(density, 80), (int) (screenH * MAX_HEIGHT_FACTOR));
+    }
+
+    /**
+     * The frame every menu is placed in, cut at the keyboard: a keyboard standing from
+     * {@code keyboardTop} to {@code keyboardBottom} on screen (the in-app keyboard, which the
+     * window's visible frame does not know of) ends the frame at its top, so a menu opens above it,
+     * flips, or scrolls, and never runs under it. Only a keyboard in the frame's lower half counts:
+     * one floated up to the top leaves the room below it to the menus. A keyboard outside the frame
+     * changes nothing.
+     */
+    public static void standOnKeyboard(@NonNull Rect frame, int keyboardTop, int keyboardBottom) {
+        if (keyboardBottom <= frame.centerY()) return;
+        if (keyboardTop > frame.top && keyboardTop < frame.bottom) frame.bottom = keyboardTop;
     }
 
     /**

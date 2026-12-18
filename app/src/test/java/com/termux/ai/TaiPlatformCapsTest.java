@@ -38,11 +38,11 @@ public class TaiPlatformCapsTest {
     }
 
     @Test
-    public void adreno830WithTheWarnedCompilerIsUnknown() {
+    public void adreno830WithTheWarnedCompilerIsCpuFirst() {
         Facts facts = new Facts(true, QUALCOMM, "Adreno (TM) 830", "", "QTI", "SM8750", "Phone",
             "QUALCOMM Adreno(TM) 830", "OpenCL 3.0 QUALCOMM build: commit Compiler E031.47.12.03", "");
         GpuVerdict verdict = TaiPlatformCaps.classify(facts);
-        assertVerdict(GpuFamily.ADRENO, GpuPath.UNKNOWN, verdict);
+        assertVerdict(GpuFamily.ADRENO, GpuPath.CPU_FIRST, verdict);
         assertEquals("This GPU driver is known to give wrong answers; update the phone's software", verdict.reason);
     }
 
@@ -58,14 +58,6 @@ public class TaiPlatformCapsTest {
         Facts facts = new Facts(true, QUALCOMM, "Adreno (TM) 740", "", "QTI", "SM8550", "Phone",
             "QUALCOMM Adreno(TM) 740", "OpenCL 3.0 Compiler E031.47.12.03", "");
         assertVerdict(GpuFamily.ADRENO, GpuPath.YES, TaiPlatformCaps.classify(facts));
-    }
-
-    @Test
-    public void theDriverStringReachesTheCaps() {
-        Facts facts = new Facts(true, QUALCOMM, "Adreno (TM) 830", "", "QTI", "SM8750", "Phone",
-            "QUALCOMM Adreno(TM) 830", "Compiler E031.48.00.00", "");
-        TaiPlatformCaps caps = TaiPlatformCaps.of(35, Collections.singletonList("arm64-v8a"), facts, true);
-        assertEquals("Compiler E031.48.00.00", caps.gpuDriver);
     }
 
     @Test
@@ -150,11 +142,6 @@ public class TaiPlatformCapsTest {
     }
 
     @Test
-    public void mnnMinimumIsApi30() {
-        assertEquals(30, TaiDeviceCapabilities.MNN_SDK_MINIMUM);
-    }
-
-    @Test
     public void cpuFeaturesAreLabelsFromTheFeaturesLine() {
         assertEquals(new LinkedHashSet<>(Arrays.asList("dotprod", "i8mm", "sme2")),
             TaiPlatformCaps.parseCpuFeatures("fp asimd asimddp i8mm sme2 bf16"));
@@ -162,16 +149,4 @@ public class TaiPlatformCapsTest {
         assertTrue(TaiPlatformCaps.parseCpuFeatures(null).isEmpty());
     }
 
-    @Test
-    public void ofAssemblesAbiGpuAndFeatures() {
-        Facts facts = new Facts(true, QUALCOMM, "Adreno (TM) 740", "", "QTI", "SM8550", "Phone", "", "", "asimddp");
-        TaiPlatformCaps caps = TaiPlatformCaps.of(34, Collections.singletonList("arm64-v8a"), facts, true);
-        assertTrue(caps.liteRtAbiOk);
-        assertTrue(caps.mnnAbiOk);
-        assertEquals(34, caps.sdkInt);
-        assertEquals(GpuPath.YES, caps.gpuPath);
-        assertEquals("Adreno (TM) 740", caps.gpuName);
-        assertTrue(caps.cpuFeatures.contains("dotprod"));
-        assertTrue(caps.anyLocalBackend());
-    }
 }

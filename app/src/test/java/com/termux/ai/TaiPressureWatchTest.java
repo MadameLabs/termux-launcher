@@ -14,13 +14,15 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * The watch's decisions from a table. The floors are the relaxed memory limits': hold 0.75 GiB
- * (tier 1), peak 0.5 GiB (tier 2), the same on every RAM class; unrestricted has none.
+ * (tier 1), peak 0.5 GiB (tier 2), critical 448 MiB (tier 3, the guard that stops a busy model),
+ * the same on every RAM class; unrestricted has none.
  */
 public class TaiPressureWatchTest {
 
     private static final long MB = 1024L * 1024L;
-    private static final long HOLD = TaiLoadBudget.floorBytes(false, TaiLoadBudget.Conditions.RELAXED);
-    private static final long PEAK = TaiLoadBudget.floorBytes(true, TaiLoadBudget.Conditions.RELAXED);
+    private static final long HOLD = TaiLoadBudget.floorBytes(false, TaiLoadBudget.Conditions.RELAXED, 0L);
+    private static final long PEAK = TaiLoadBudget.floorBytes(true, TaiLoadBudget.Conditions.RELAXED, 0L);
+    private static final long CRITICAL = TaiLoadBudget.criticalFloorBytes(TaiLoadBudget.Conditions.RELAXED);
     private static final long NOW = 1_700_000_000_000L;
 
     // --- tiers ---------------------------------------------------------------------------------
@@ -37,54 +39,81 @@ public class TaiPressureWatchTest {
         assertEquals(TaiPressureWatch.Tier.AUXILIARY, tier(600L * MB, false));
         assertEquals(TaiPressureWatch.Tier.AUXILIARY, tier(PEAK, false));
         assertEquals(TaiPressureWatch.Tier.CHAT, tier(PEAK - 1L, false));
-        assertEquals(TaiPressureWatch.Tier.CHAT, tier(200L * MB, false));
+        assertEquals(TaiPressureWatch.Tier.CHAT, tier(CRITICAL, false));
+        assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, tier(CRITICAL - 1L, false));
+        assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, tier(200L * MB, false));
     }
 
     /**
-     * The 1.25 x threshold line (394 MB on pong, 315 MB threshold) that used to give up chat is
-     * gone: 400 MB free is tier 2 because it is under the peak floor, and 700 MB is only tier 1.
+     * The guard behind the eased budget: 448 MiB, under the peak floor so idle residents go first,
+     * and above Android's own low-memory line on pong (315 MB) by more than one fast poll of the
+     * fastest load pong has shown (~90 MB). Under it, a busy model is stopped without waiting for
+     * Android to say so.
      */
     @Test
-    public void theOldThresholdLineIsGone() {
-        assertEquals(TaiPressureWatch.Tier.CHAT, tier(400L * MB, false));
-        assertEquals(TaiPressureWatch.Tier.AUXILIARY, tier(700L * MB, false));
+    public void underTheCriticalFloorABusyModelIsStoppedBeforeAndroidSaysLowMemory() {
+        assertEquals(448L * MB, CRITICAL);
+        assertTrue(CRITICAL < PEAK);
+        long pongThreshold = 315L * MB;
+        long fastestLoadPerPoll = 90L * MB;
+        assertTrue(CRITICAL - fastestLoadPerPoll > pongThreshold);
+        assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, tier(431L * MB, false));
+        assertEquals(TaiPressureWatch.Tier.CHAT, tier(480L * MB, false));
     }
 
     @Test
     public void lowMemoryIsTheLastTierWhateverTheNumbersSay() {
         assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, tier(5_800L * MB, true));
         assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, tier(0L, true));
-        assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, TaiPressureWatch.tier(100L * MB, 0L, 0L, true));
+        assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, TaiPressureWatch.tier(100L * MB, 0L, 0L, 0L, true));
     }
 
     @Test
     public void unknownFreeMemorySelectsNothingAndAnUnknownFloorIsNoLine() {
         assertEquals(TaiPressureWatch.Tier.NONE, tier(0L, false));
         assertEquals(TaiPressureWatch.Tier.NONE, tier(-1L, false));
-        assertEquals(TaiPressureWatch.Tier.NONE, TaiPressureWatch.tier(100L * MB, 0L, 0L, false));
-        assertEquals(TaiPressureWatch.Tier.AUXILIARY, TaiPressureWatch.tier(100L * MB, HOLD, 0L, false));
+        assertEquals(TaiPressureWatch.Tier.NONE, TaiPressureWatch.tier(100L * MB, 0L, 0L, 0L, false));
+        assertEquals(TaiPressureWatch.Tier.AUXILIARY, TaiPressureWatch.tier(100L * MB, HOLD, 0L, 0L, false));
     }
 
     /**
-     * Unrestricted, the gate admits loads below both relaxed floors, so the watch must not hold
+     * Unrestricted, the gate admits loads below the relaxed floors, so the watch must not hold
      * those lines either or it would unload what was just admitted: only lowMemory acts.
      */
     @Test
     public void unrestrictedLimitsLeaveTheWatchOnlyLowMemory() {
-        long hold = TaiLoadBudget.floorBytes(false, TaiLoadBudget.Conditions.UNRESTRICTED);
-        long peak = TaiLoadBudget.floorBytes(true, TaiLoadBudget.Conditions.UNRESTRICTED);
+        long hold = TaiLoadBudget.floorBytes(false, TaiLoadBudget.Conditions.UNRESTRICTED, 0L);
+        long peak = TaiLoadBudget.floorBytes(true, TaiLoadBudget.Conditions.UNRESTRICTED, 0L);
+        long critical = TaiLoadBudget.criticalFloorBytes(TaiLoadBudget.Conditions.UNRESTRICTED);
         assertEquals(0L, hold);
         assertEquals(0L, peak);
-        assertEquals(TaiPressureWatch.Tier.NONE, TaiPressureWatch.tier(100L * MB, hold, peak, false));
-        assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, TaiPressureWatch.tier(100L * MB, hold, peak, true));
+        assertEquals(0L, critical);
+        assertEquals(TaiPressureWatch.Tier.NONE, TaiPressureWatch.tier(100L * MB, hold, peak, critical, false));
+        assertEquals(TaiPressureWatch.Tier.RELEASE_ALL, TaiPressureWatch.tier(100L * MB, hold, peak, critical, true));
     }
 
-    /** 250 ms while a load or first prefill runs, 2 s otherwise. */
+    /**
+     * A generation is cancelled and unloaded; a native init cannot be cancelled (it would go on
+     * allocating for the rest of an 11-19 s E4B GPU load), so the runtime process exits.
+     */
     @Test
-    public void theWatchPollsFasterWhileALoadOrFirstPrefillRuns() {
-        assertEquals(250L, TaiPressureWatch.pollIntervalMs(true));
-        assertEquals(2_000L, TaiPressureWatch.pollIntervalMs(false));
-        assertTrue(TaiPressureWatch.POLL_BUSY_MS < TaiPressureWatch.POLL_IDLE_MS);
+    public void releaseAllEndsTheProcessOnlyDuringANativeInit() {
+        assertEquals(TaiPressureWatch.Stop.EXIT_PROCESS, TaiPressureWatch.stopFor(true));
+        assertEquals(TaiPressureWatch.Stop.UNLOAD, TaiPressureWatch.stopFor(false));
+    }
+
+    /**
+     * After a memory stop, an automatic load of that model on that accelerator waits two minutes, so
+     * the next phrase does not reload into the same pressure; the user asking again never waits.
+     */
+    @Test
+    public void aMemoryStopHoldsAutomaticLoadsBackForTwoMinutes() {
+        long stoppedAt = NOW - 60_000L;
+        assertEquals(120_000L, TaiPressureWatch.PRESSURE_COOLDOWN_MS);
+        assertTrue(TaiPressureWatch.heldBackAfterStop(stoppedAt, NOW, false));
+        assertFalse("tai load is the user asking", TaiPressureWatch.heldBackAfterStop(stoppedAt, NOW, true));
+        assertFalse(TaiPressureWatch.heldBackAfterStop(NOW - TaiPressureWatch.PRESSURE_COOLDOWN_MS, NOW, false));
+        assertFalse("no stop on record", TaiPressureWatch.heldBackAfterStop(0L, NOW, false));
     }
 
 
@@ -184,25 +213,66 @@ public class TaiPressureWatchTest {
         List<TaiResidency.Entry> baselineOnly = Collections.singletonList(runtime());
         long tenMinutesAgo = NOW - TaiPressureWatch.IDLE_EXIT_MS;
 
-        assertTrue(TaiPressureWatch.idleExitDue(baselineOnly, 0, tenMinutesAgo, NOW));
-        assertFalse("nine minutes is not ten", TaiPressureWatch.idleExitDue(baselineOnly, 0, tenMinutesAgo + 60_000L, NOW));
-        assertFalse("a request is being served", TaiPressureWatch.idleExitDue(baselineOnly, 1, tenMinutesAgo, NOW));
-        assertFalse("no activity was ever stamped", TaiPressureWatch.idleExitDue(baselineOnly, 0, 0L, NOW));
+        assertTrue(TaiPressureWatch.idleExitDue(baselineOnly, 0, tenMinutesAgo, NOW, true));
+        assertFalse("nine minutes is not ten", TaiPressureWatch.idleExitDue(baselineOnly, 0, tenMinutesAgo + 60_000L, NOW, true));
+        assertFalse("a request is being served", TaiPressureWatch.idleExitDue(baselineOnly, 1, tenMinutesAgo, NOW, true));
+        assertFalse("no activity was ever stamped", TaiPressureWatch.idleExitDue(baselineOnly, 0, 0L, NOW, true));
     }
 
     @Test
-    public void anyResidentModelOrAnEmptyRegistryHoldsTheProcess() {
+    public void anyResidentModelHoldsTheProcess() {
         long tenMinutesAgo = NOW - TaiPressureWatch.IDLE_EXIT_MS;
-        assertFalse(TaiPressureWatch.idleExitDue(Arrays.asList(runtime(), embedding("embeddinggemma", tenMinutesAgo)), 0, tenMinutesAgo, NOW));
-        assertFalse(TaiPressureWatch.idleExitDue(Arrays.asList(runtime(), chat("e4b", tenMinutesAgo, false)), 0, tenMinutesAgo, NOW));
-        // Never loaded a chat model: there is no baseline to give back, so nothing to exit for.
-        assertFalse(TaiPressureWatch.idleExitDue(Collections.<TaiResidency.Entry>emptyList(), 0, tenMinutesAgo, NOW));
+        assertFalse(TaiPressureWatch.idleExitDue(Arrays.asList(runtime(), embedding("embeddinggemma", tenMinutesAgo)), 0, tenMinutesAgo, NOW, true));
+        assertFalse(TaiPressureWatch.idleExitDue(Arrays.asList(runtime(), chat("e4b", tenMinutesAgo, false)), 0, tenMinutesAgo, NOW, true));
+    }
+
+    @Test
+    public void aProcessThatKeptNoModelLeavesAtTheMomentaryDeadline() {
+        List<TaiResidency.Entry> empty = Collections.<TaiResidency.Entry>emptyList();
+        long deadlineAgo = NOW - TaiLoadBudget.MOMENTARY_DEADLINE_MS;
+
+        assertTrue("a depth or subject job left nothing resident", TaiPressureWatch.idleExitDue(empty, 0, deadlineAgo, NOW, true));
+        assertFalse("not before the deadline", TaiPressureWatch.idleExitDue(empty, 0, deadlineAgo + 1_000L, NOW, true));
+        assertFalse("not while serving", TaiPressureWatch.idleExitDue(empty, 1, deadlineAgo, NOW, true));
+        assertEquals(TaiLoadBudget.MOMENTARY_DEADLINE_MS, TaiPressureWatch.idleExitAfterMs(empty));
+        List<TaiResidency.Entry> chatResident = Arrays.asList(runtime(), chat("e4b", deadlineAgo, false));
+        assertFalse("a chat model keeps the process", TaiPressureWatch.idleExitDue(chatResident, 0, deadlineAgo, NOW, true));
+        assertFalse("the baseline keeps its ten minutes",
+            TaiPressureWatch.idleExitDue(Collections.singletonList(runtime()), 0, deadlineAgo, NOW, true));
+    }
+
+    @Test
+    public void aProcessThatOnlyAnsweredStatusIsNeverDueOnAnEmptyRegistry() {
+        List<TaiResidency.Entry> empty = Collections.<TaiResidency.Entry>emptyList();
+        long longAgo = NOW - 10 * TaiLoadBudget.MOMENTARY_DEADLINE_MS;
+
+        assertFalse("status only, no real work", TaiPressureWatch.idleExitDue(empty, 0, longAgo, NOW, false));
+        assertTrue("one real job, past the deadline", TaiPressureWatch.idleExitDue(empty, 0, longAgo, NOW, true));
+        assertFalse("one real job, before the deadline",
+            TaiPressureWatch.idleExitDue(empty, 0, NOW - TaiLoadBudget.MOMENTARY_DEADLINE_MS + 1_000L, NOW, true));
+    }
+
+    @Test
+    public void aProcessThatOnlyRanTheGpuProbeExitsAfterItsLastUnbindOnTheSameRule() {
+        List<TaiResidency.Entry> empty = Collections.<TaiResidency.Entry>emptyList();
+        // The probe request is work, and its one-off client is gone.
+        assertTrue(TaiPressureWatch.exitsAfterLastUnbind(empty, 0, true, false));
+        assertTrue(TaiPressureWatch.exitsAfterLastUnbind(Collections.singletonList(runtime()), 0, true, false));
+        assertFalse("status only", TaiPressureWatch.exitsAfterLastUnbind(empty, 0, false, false));
+        assertFalse("a client is left to be told", TaiPressureWatch.exitsAfterLastUnbind(empty, 0, true, true));
+        assertFalse("mid-request", TaiPressureWatch.exitsAfterLastUnbind(empty, 1, true, false));
+        assertFalse("a model is resident", TaiPressureWatch.exitsAfterLastUnbind(
+            Arrays.asList(runtime(), chat("e4b", NOW, false)), 0, true, false));
+        // The wait is the deadline an empty registry keeps, counted from the probe.
+        assertEquals(TaiLoadBudget.MOMENTARY_DEADLINE_MS - 5_000L,
+            TaiPressureWatch.idleExitDelayMs(empty, NOW - 5_000L, NOW));
+        assertEquals(0L, TaiPressureWatch.idleExitDelayMs(empty, NOW - 10 * TaiLoadBudget.MOMENTARY_DEADLINE_MS, NOW));
     }
 
     // --- fixtures ------------------------------------------------------------------------------
 
     private static TaiPressureWatch.Tier tier(long availMem, boolean lowMemory) {
-        return TaiPressureWatch.tier(availMem, HOLD, PEAK, lowMemory);
+        return TaiPressureWatch.tier(availMem, HOLD, PEAK, CRITICAL, lowMemory);
     }
 
     /**

@@ -4,7 +4,7 @@ Every shipped release, newest first. This is the whole changelog — the notes f
 currently being written live in their own `release-notes-v<version>.md` until it is published, then
 they move in here and that file goes. Pre-release channel drops (`vX.Y.Z-pre.N`) are not listed
 here: their rolling notes are `prerelease-notes.md`, and what they carried appears under the stable
-it shipped in. AGENTS.md has the convention and the voice.
+it shipped in. `docs/agents/releasing.md` has the convention and the voice.
 
 Entries are kept as they shipped and are not revised afterwards. Where an old entry describes the
 state of an edition, read it as of that release, not as of today.
@@ -17,6 +17,165 @@ or VAJ (`io.vaj.tl`) build; everything above it applies to all three.
 entries keep the tags they shipped under (`-nix`, `-vaj`, `+hotfixN`, `-a`).
 
 ---
+
+## v1.2.2
+
+A fixes release: the Nix edition installs again, the dock keeps its pins, and on-device AI explains a refused or stopped load.
+
+### Fixes
+
+#### Nix edition
+
+- A fresh install of the Nix edition sets up its packages again (#181).
+
+#### Dock and app drawer
+
+- Unpinning one app no longer removes your other pins, and a full dock no longer shows "pin your apps".
+- Holding a pinned app opens its menu and never picks a menu item by itself, so a long press can't unpin or uninstall.
+- In the Categories drawer, pulling down on an open folder closes just the folder.
+- With **Use system keyboard** on, a hardware keyboard types into the drawer's search, not the shell behind it.
+- The drawer's search over a running Linux display brings up the keyboard.
+- The A–Z letters sit centred on their pill, and the floating icon strip keeps its icons while it fades.
+
+#### Terminal
+
+- Typing on the in-app keyboard ends a text selection and jumps back to the bottom.
+- Long-pressing a word no longer selects the full stop or comma after it.
+- Pictures in the terminal make room by dropping old hidden ones instead of refusing new ones.
+- Text and pictures stay inside their pane, and an empty pane shows your wallpaper instead of black.
+- Some full-screen programs redraw straight away after a resize.
+- Back returns to the launcher when no session is open.
+- The welcome box fills a narrow pane.
+- With two pages of extra keys, a swipe turns exactly one page.
+
+#### Linux apps
+
+- Text you copied before the display opened can be pasted into Linux apps.
+- Termux's Chromium opens from the drawer again, and an app that can't start now says so.
+- The graphics benchmark's cleanup removes only what it installed.
+- Closing the display window gives typing back to whatever had it before.
+
+#### On-device AI
+
+- When a load is refused because the accelerator failed before, the message says so; ask for that accelerator by name to try it once more (#191).
+- When Android closes the AI to free memory during a load, the message says so and suggests closing apps or using CPU (#191).
+
+#### Home, widgets and look
+
+- Clock and date widgets are no longer cut short after Undo.
+- A widget moved to another Home page keeps its place.
+- The terminal clock no longer drops its seconds or AM/PM.
+- Fullscreen uses the area beside the camera.
+- Glass edges follow rounded corners at any radius.
+- Undo in the Appearance editor no longer shifts the title.
+- Settings choices stack only when a label can't fit, and only the selected one shows a check.
+- The notice pill sits in the right row when the terminal is partly off screen.
+- The sessions drawer's Saved tab always lists your saved sessions.
+- The herdr theme keeps sidebar rows you wrote yourself.
+- The app drawer's keyboard setting is now called **Use system keyboard**.
+
+## v1.2.1
+
+Linux apps stop freezing phones with a known-bad graphics chip, graphics setup runs without questions, and Arch Linux installs on arm64 phones again.
+
+### Fixes
+
+#### Linux apps
+
+- Phones whose graphics chip has frozen under hardware drawing (Mali-G52 and its kin) start every Linux app in software drawing, whatever is installed, and the Graphics page says why (#162).
+- Settings › Linux apps › Graphics acceleration tests each choice on a private display that never shows, installs the Vulkan wrapper from a pinned copy that pacman accepts, and never asks a question mid-run.
+- The Adreno and OpenGL choices draw through the driver they name, no longer through Zink by mistake.
+- Phones whose build has no X server are never offered the display and never try to start it.
+- Setting up Linux apps with Arch Linux works on arm64 phones again; Arch comes from the Arch Linux ARM image.
+
+#### Keyboard
+
+- Ctrl+Shift+V on a hardware keyboard pastes the clipboard (#148).
+
+### Editions
+
+Nothing exclusive to the Nix or VAJ build in this release.
+
+## v1.1.0
+
+Scripts and agents can arrange your panes and windows, pictures travel through the terminal clipboard, and help is a tap away on Discord.
+
+### New
+
+#### Terminal
+
+- Pictures travel through the terminal clipboard: programs that speak kitty's clipboard protocol (OSC 5522) can read a picture from Android's clipboard and copy one to it, pasting a picture into a shell or an agent pastes it as a file path under `$PREFIX/tmp/clipboard`, and pictures inserted from the keyboard land the same way (#61).
+- A screenshot you just took can be pasted from the keyboard's paste key, which shows a photo while it or a copied picture is waiting; plain paste (paste with a modifier) keeps the clipboard. Screenshots need the storage permission (Settings › Permissions & services › Files and media, or `termux-setup-storage`).
+
+#### Launcher
+
+- Scripts and agents in a pane can place, size, inspect, wait on and close panes and windows through launcherctl: `pane open --from --direction --size`, `pane resize`, `pane wait`, `window list|focus|close`, and `launcherctl <group> --help` (#66).
+- Settings › About & help has an Ask on Discord row, Documentation opens the website guide, and the help panel's support link goes to Discord (#58).
+
+### Changes
+
+- A new install starts with the current tool store: tlstore's own fish prompt in place of Oh My Posh, the newer herdr and kitten, and the agent skills installed whole.
+
+### Fixes
+
+- A quick flick in a full-screen program that follows the mouse, such as opencode, scrolls it without also opening the keyboard, in landscape and portrait.
+- Thin lines no longer flash between rows of coloured backgrounds while you scroll, in full-screen programs such as opencode and in the transcript.
+
+### Still in the pre-release channel
+
+These are in the pre-release channel and not in this release; installing v1.1.0 over a pre-release build leaves them out until the next drop.
+
+- Settings › Backup & restore saves your launcher settings and config files to one file, and your downloaded AI models to a folder, and restores both on this phone or a new one (#40).
+- Pressing a pinned app on a glass dock, or a glass card in a sheet, lights the glass under your finger for a moment (#75).
+- Glass edges catch the wallpaper's own light instead of a white line, brightest at the top left, on every glass surface on Android 13 and up (glass plan 2026-10-16, Round 1, always on).
+- Terminal programs that ask for touch events receive your taps, long presses and swipes.
+- Settings › Keyboard › Layouts lets you edit, reset and create keyboard layouts, each row sliding its buttons open beneath it.
+- Pinned app icons go bigger: the Icon size slider reaches further on both dock styles, and icon packs draw as big as stock icons.
+- Pinned apps fill the dock when it holds nothing else: the icons grow into the bar, and the bar sheds some of the space above and below them, at every Icon size.
+- The Appearance editor's Cursor trail menu has an Off entry, and the Mouse mode key reads out the state it switched to.
+- The window bar names terminal-browser in full, with a globe.
+- Dictation cleanup now writes what you meant from the whole passage, fixing misheard words and broken sentences rather than only dropping fillers; Polished keeps its paragraphs and lists.
+- Dictation cleanup is about twice as fast and leaves what you said alone where nothing needs fixing: "uh" and "um" are always removed, only sentences that need it are rewritten, it no longer turns other languages into English, and it keeps your spelling.
+- Cleaned-up dictation is ready a moment after you stop: on phones that run cleanup on the graphics chip (or with a remote model), it tidies your words at natural pauses while you talk.
+- With a multilingual Whisper model, Voice language **Auto-detect** listens for the language you speak instead of assuming your keyboard's, and the dictation card names it when it differs.
+- Tap the text on the dictation card to fix a word with the keyboard before you insert or copy it, and the words the cleanup fixed stay highlighted while you edit.
+- On-device models load with less free memory than before, and one that would fill the phone's memory is stopped instead of freezing it.
+- Settings › Keyboard › Adaptive touch accuracy learns where your taps land, the space bar included, and pauses itself if typing gets less accurate.
+- Look › Custom's glass controls work from any Look: Frost (clear to frosted), Tint with Hue, Vibrancy, Edge and the keyboard's Keys, with Custom remembering your setup; the wallpaper can change under the editor and the X11 display (#82).
+- The welcome message in a new terminal is a rounded card in your wallpaper's colours, with Apps, Packages and Setup sections that fit the pane's width.
+- Glass panes react as they move: when a pane or a page tips, the picture through it shifts and the light along its edge follows; at rest the glass looks as before (Android 13 and up).
+
+### Editions
+
+Shipped as `nix-v1.1.0` and `vaj-v1.1.0`. Nothing is exclusive to an edition.
+
+## v1.0.6
+
+A Low-memory preset for weaker phones, smoother scrolling, and icon packs that stay applied.
+
+### New
+
+- Settings → App behavior has a Low-memory preset switch that puts a weak phone on the Solid look, an opaque terminal and less idle activity; turning it off brings your look back.
+
+### Changes
+
+- Dragging, flinging and settling a long transcript is smoother, and does far less work per frame, which shows most on phones with a weak graphics chip.
+- The sessions drawer widens with your font size, its rows and Save label wrap before they are cut short, and its shade follows the terminal's corners.
+
+### Fixes
+
+- Videos and animations that programs draw in the terminal with kitty graphics play smoothly, without flicker.
+- Icons from a symbol font inside text that a program draws at a larger size show instead of an empty box, and a wide icon drawn that way fills its space like the plain one does.
+- Choosing System for icon packs brings back stock icons everywhere, and large packs such as Arcticons now reach every app and stay applied after a restart; Pinned app icons only stays as you set it.
+- Removing a pinned app in Edit pinned apps unticks it in the list too, so it cannot slip back in.
+- Applying a new wallpaper keeps your Look's blur and opacity instead of dropping the glass back to a clear pane.
+- On Android 10 with the fullscreen property on, the extra keys no longer stand a keyboard's height above the keyboard, and the terminal keeps its rows.
+- The Voice input pause and silence timeout you choose take effect; some phones were using the defaults.
+- The Model centre shows the full size of the KittenTTS voice.
+
+### Editions
+
+Shipped as `nix-v1.0.6` and `vaj-v1.0.6`. Nothing is exclusive to an edition.
 
 ## v1.0.5
 

@@ -101,11 +101,59 @@ public final class DockLayout {
     public final int appsRowStripBandPx;
 
     /**
+     * The empty air at the foot of {@link #appsRowStripBandPx} under the capsules, so they keep
+     * {@link com.termux.app.launcher.paging.PageTickStrip#SURFACE_AIR_DP} from the slab that starts
+     * under the band. Part of the band, not added to it; the strip draws its capsules centred in
+     * the band less this. Zero wherever no slab edge stands under the strip.
+     */
+    public final int appsRowStripAirPx;
+
+    /**
      * The air on the side of the icons the ticks stand on, which is {@link #appsTopPaddingPx} for
      * every row but one standing alone: that one keeps its sliver on the other side and the
      * strip's own band here, so its plank is as short as the two sides can make it.
      */
     public final int appsRowTickSideAirPx;
+
+    /**
+     * The width the pinned-apps row lying down shares between its slots: the host's width less
+     * the row's side inset on each side (the design's, {@link #appsRowSideInsetPx()} on the dock;
+     * the plain one along the top). Zero for a rail, and while the host's width is not known.
+     * A row this layout puts away has the width of the half that shows it.
+     */
+    public final int appsRowUsableWidthPx;
+
+    /**
+     * The icon one of the row's slots draws, final: {@link #appsRowIconPx} held to its slot
+     * ({@link DockLayoutPolicy#slotFitIconPx}); the rail's own icon for a rail. The row renders
+     * exactly this and works nothing out of its own. Zero while no half shows the row.
+     */
+    public final int slotIconPx;
+    /** The pinned icons do not fit at the one icon size with the least gap (spec §8a). */
+    public final boolean iconsOverflow;
+
+    /**
+     * The side inset of the row lying down on each side, as {@link #appsRowUsableWidthPx} was
+     * measured with it: {@link #appsRowSideInsetPx()} on the dock, the plain one along the top.
+     */
+    public final int appsRowEdgeInsetPx;
+
+    /** The air a rail keeps around its icons on every side: a lone row's, standing up. */
+    public final int railAirPx;
+
+    /**
+     * What the dock's style asked of its slab ({@link DockSurfaceSpec}), so the glass and the
+     * shelf read the same answer the geometry was laid out for.
+     */
+    public final DockSurfaceSpec surface;
+
+    /**
+     * How far below the top of the dock's stack its glass starts, for a style whose page dashes
+     * float above the slab: the dashes' band, which is then the strip standing on the wallpaper
+     * with a small gap over the glass ({@link DockLayoutPolicy#dashesAboveSlab}). Zero on the plain
+     * dock.
+     */
+    public final int slabTopInsetPx;
 
     /** The top pane's compact height in the active style, read by the drawer's top-band clip. */
     public final int compactStatusBarHeightPx;
@@ -113,7 +161,41 @@ public final class DockLayout {
     /** Configured dock corner radius in dp, or a negative value for the follow-the-style radius. */
     private final int mConfiguredCornerRadiusDp;
 
+    // --- The Search field (#96), under the apps row of any design; all zero while it is off ---
+    /**
+     * The band the field takes under the apps row on the same slab, as laid out now: the field
+     * view and the slab's padding under it. It eases between 0 and
+     * {@link #promptFieldFullBandPx} while a style switch grows or shrinks the slab.
+     */
+    public final int promptFieldBandPx;
+    /** The band once the field is wholly in, whatever the ease has reached. */
+    public final int promptFieldFullBandPx;
+    /** The field view's own height, its share of {@link #promptFieldBandPx}. */
+    public final int promptFieldHeightPx;
+    /** The slab's padding under the field view, the rest of the band. */
+    public final int promptFieldBottomPadPx;
+    /**
+     * The air over the field view, the head of the band: none on a slab.
+     */
+    public final int promptFieldTopPadPx;
+    /**
+     * The visible gap between the well and the slab's lower edge: the air over the icons, so
+     * the slab's outer padding is equal top and bottom. The well's radius nests by it.
+     */
+    public final int promptFieldWellGapPx;
+    /**
+     * The field's side inset from the screen edge: the slab's margin and the row's 14 dp.
+     */
+    public final int promptFieldSideInsetPx;
+
     DockLayout(Builder b) {
+        this.promptFieldBandPx = Math.max(0, b.promptFieldBandPx);
+        this.promptFieldFullBandPx = Math.max(0, b.promptFieldFullBandPx);
+        this.promptFieldHeightPx = Math.max(0, b.promptFieldHeightPx);
+        this.promptFieldBottomPadPx = Math.max(0, b.promptFieldBottomPadPx);
+        this.promptFieldTopPadPx = Math.max(0, b.promptFieldTopPadPx);
+        this.promptFieldWellGapPx = Math.max(0, b.promptFieldWellGapPx);
+        this.promptFieldSideInsetPx = Math.max(0, b.promptFieldSideInsetPx);
         this.capsule = b.capsule;
         this.appsRowOnEdge = b.appsRowOnEdge;
         this.density = b.density;
@@ -154,7 +236,15 @@ public final class DockLayout {
         this.appsRowBandHintPx = Math.max(0, b.appsRowBandHintPx);
         this.appsRowIconPx = Math.max(0, b.appsRowIconPx);
         this.appsRowStripBandPx = Math.max(0, b.appsRowStripBandPx);
+        this.appsRowStripAirPx = Math.max(0, b.appsRowStripAirPx);
         this.appsRowTickSideAirPx = Math.max(0, b.appsRowTickSideAirPx);
+        this.appsRowUsableWidthPx = Math.max(0, b.appsRowUsableWidthPx);
+        this.slotIconPx = Math.max(0, b.slotIconPx);
+        this.iconsOverflow = b.iconsOverflow;
+        this.appsRowEdgeInsetPx = Math.max(0, b.appsRowEdgeInsetPx);
+        this.railAirPx = Math.max(0, b.railAirPx);
+        this.surface = b.surface != null ? b.surface : DockSurfaceSpec.PLAIN;
+        this.slabTopInsetPx = Math.max(0, b.slabTopInsetPx);
         this.compactStatusBarHeightPx = b.compactStatusBarHeightPx;
         this.mConfiguredCornerRadiusDp = b.configuredCornerRadiusDp;
     }
@@ -185,19 +275,54 @@ public final class DockLayout {
         return Math.max(0, appsRowTickSideAirPx - appsRowStripBandPx);
     }
 
-    /** The dock's stacked height for the given extra-keys toolbar height. */
+    /**
+     * Where the apps row's icons are centred, down from the top of the row's band: the ticks'
+     * strip first when they lead the row ({@code PageTickStrip#ticksLeadRow}), then the row
+     * view's padding on its top side (the air, or what the strip leaves of it beside the ticks),
+     * then half of what the paddings leave. The padding the dock's dress gives the row
+     * ({@code DockDress}), so a card cut from this number stands where the icons are drawn.
+     */
+    public float appsIconCentreInBandPx(boolean ticksLead) {
+        int top = ticksLead ? appsRowPaddingBesideTicksPx() : appsTopPaddingPx;
+        int bottom = ticksLead ? appsBottomPaddingPx : appsRowPaddingBesideTicksPx();
+        int rowTop = ticksLead ? appsRowStripBandPx : 0;
+        return rowTop + top + Math.max(0, appsRowViewBandPx() - top - bottom) / 2f;
+    }
+
+    /**
+     * The dock's apps row's side inset from the screen edge, on each side
+     * ({@link DockLayoutPolicy#appsRowSideInsetPx}).
+     */
+    public int appsRowSideInsetPx() {
+        // The row at the dock's foot stands in by the policy's inset, which holds the spec §8a
+        // rule (the grid's margin, 16 dp Docked, the grid's columns): the view applies this one.
+        if (!appsRowOnEdge) return appsRowEdgeInsetPx;
+        return DockLayoutPolicy.appsRowSideInsetPx(capsule ? capsuleContentInsetPx : horizontalInsetPx);
+    }
+
+    /**
+     * The dock's stacked height for the given extra-keys toolbar height: its rows, the Prompt
+     * line's field band under the apps row.
+     */
     public int combinedHeight(int toolbarHeightPx, boolean extraKeysRowEnabled) {
         return AccessoryStackLayoutPolicy.computeCombinedHeight(
             appsBarHeightPx > 0,
             azRowHeightPx > 0,
             extraKeysRowEnabled,
-            appsBarHeightPx,
+            appsBarHeightPx + promptFieldBandPx,
             azRowHeightPx,
             toolbarHeightPx,
             indicatorBandHeightPx);
     }
 
     static final class Builder {
+        int promptFieldBandPx;
+        int promptFieldFullBandPx;
+        int promptFieldHeightPx;
+        int promptFieldBottomPadPx;
+        int promptFieldTopPadPx;
+        int promptFieldWellGapPx;
+        int promptFieldSideInsetPx;
         boolean capsule;
         boolean appsRowOnEdge;
         float density;
@@ -238,7 +363,15 @@ public final class DockLayout {
         int appsRowBandHintPx;
         int appsRowIconPx;
         int appsRowStripBandPx;
+        int appsRowStripAirPx;
         int appsRowTickSideAirPx;
+        int appsRowUsableWidthPx;
+        int slotIconPx;
+        boolean iconsOverflow;
+        int appsRowEdgeInsetPx;
+        int railAirPx;
+        DockSurfaceSpec surface = DockSurfaceSpec.PLAIN;
+        int slabTopInsetPx;
         int compactStatusBarHeightPx;
         int configuredCornerRadiusDp;
 

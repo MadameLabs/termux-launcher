@@ -1,6 +1,7 @@
 # LauncherCtl API (Local AI Endpoint)
 
 ## Overview
+<!-- asked: how do i start the launcherctl api server | the local ai endpoint is not responding | launcherctl endpoint -->
 LauncherCtl is a localhost HTTP server that exposes an OpenAI- and Ollama-compatible inference endpoint, model management for the On-device AI runtime (`tai` internal code prefix), one app-launch route, the pane routes that let a process in a shell open and drive a terminal pane of its own, the signal routes (a notification, the progress ring, the clipboard) for a process that has no terminal to write the matching escape sequence into, and the opt-in notification history routes. It is not a general device-control or agent bridge.
 
 - Server: in app process, isolated from native model work which runs in `:tai_runtime`.
@@ -13,6 +14,7 @@ LauncherCtl is a localhost HTTP server that exposes an OpenAI- and Ollama-compat
 `tai` uses this authenticated server for the local On-device AI endpoint; native AI runtime work is isolated in `:tai_runtime`.
 
 ## Files and Components
+<!-- asked: how do i find my launcherctl token file | the endpoint file is missing after reboot | launcherctl config folder -->
 
 - Server implementation:
   - `app/src/main/java/com/termux/launcherctl/LauncherCtlApiServer.java`
@@ -29,6 +31,7 @@ Runtime files under `$HOME/.launcherctl`:
 On-device AI model packages live under app-private model storage, not under `~/.launcherctl`.
 
 ## Discovery
+<!-- asked: how do i find my api endpoint address | i opened the launcher but no endpoint file was created | endpoint url file -->
 
 Read the active endpoint and token from the two files the app writes on startup:
 
@@ -42,6 +45,7 @@ The first line of `~/.launcherctl/endpoint` is the active base URL. OpenAI-compa
 If the files are missing, open Termux Launcher once so the server starts and writes them.
 
 ## Auth
+<!-- asked: how do i send my api bearer token | my api key is being rejected by the server | bearer token header -->
 
 Authentication uses a bearer token. Send it with either header:
 
@@ -51,8 +55,9 @@ Authentication uses a bearer token. Send it with either header:
 The token is a startup-generated random secret stored owner-only at `~/.launcherctl/token`. Comparison is constant-time.
 
 ### Token-optional toggle (localhost only)
+<!-- asked: how do i turn off the api token requirement | lan access turns itself off after twelve hours | require api token -->
 
-A setting **Require API token** (default **on**) lives in the **Server** group of **Settings → On-device AI**, beside **LAN access** (whose summary says it "turns itself off after 12 hours"). When turned **off**, requests from localhost need no token — any placeholder API key (or none) works. This is convenient for local CLI clients that cannot easily read the token file.
+A setting **Require API token** (default **on**) lives in the **Server** group of **Settings → AI features → On-device AI**, beside **LAN access** (whose summary says it "turns itself off after 12 hours"). When turned **off**, requests from localhost need no token — any placeholder API key (or none) works. This is convenient for local CLI clients that cannot easily read the token file.
 
 - `GET /` and `OPTIONS` never require auth, regardless of the toggle.
 - **LAN bind mode always requires the token**, no matter the toggle state. Anyone who can reach a LAN-exposed endpoint and does not present the token gets `401`.
@@ -60,6 +65,7 @@ A setting **Require API token** (default **on**) lives in the **Server** group o
 Rotate the token with `POST /v1/auth/rotate`, which rewrites `~/.launcherctl/token` and `~/.launcherctl/endpoint`.
 
 ## CORS, Host checks, and Health
+<!-- asked: how do i check if the api server is healthy | i get a forbidden origin error from my browser | ollama is running -->
 
 Browser clients are accepted only when the page itself came from loopback. A request carrying an
 `Origin` header is served — and granted CORS by echoing that origin back — only if the origin host is
@@ -75,10 +81,12 @@ remote page points its own hostname at `127.0.0.1` so the browser treats the API
 - `OPTIONS` — CORS preflight. No auth, but subject to the origin and host checks above.
 
 ## Endpoint Reference
+<!-- asked: how do i see all available api routes | i cannot find a route to restart the launcher | api route list -->
 
-The complete route surface is below. Besides the On-device AI routes there are app launch, the pane and window routes, the on-screen keyboard, the three signal routes (notification, progress, clipboard), the notification history routes, the device routes (vibrate, torch, battery, volume, toast, wallpaper), agent status and the display's GPU probe. There are no media, resource, event, MCP or restart routes.
+The complete route surface is below. Besides the On-device AI routes there are app launch, the pane and window routes, the on-screen keyboard, the three signal routes (notification, progress, clipboard), the notification history routes, the device routes (vibrate, torch, battery, volume, toast, wallpaper), agent status, the display's GPU probe and the media helper's reports. There are no resource, event, MCP or restart routes.
 
 ### Health and discovery
+<!-- asked: how do i test that the server is reachable | the health check endpoint returns an error | server health check -->
 
 | Method | Path | Auth | Purpose |
 | --- | --- | :---: | --- |
@@ -86,6 +94,7 @@ The complete route surface is below. Besides the On-device AI routes there are a
 | OPTIONS | any | no | CORS preflight |
 
 ### App launch
+<!-- asked: how do i launch an app through the api | my app launch query returned ambiguous matches | launch app by name -->
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -137,6 +146,7 @@ launcherctl launch com.example.maps
 `launcherctl`'s other commands are `pane`, `window`, `agent`, `notify`, `progress`, `clipboard`, `notifications`, `keyboard`, `x11` and the device commands, below; [launcherctl](LauncherCtl.md) lists them as the shell sees them. Use `tai` for model and inference commands.
 
 ### Panes
+<!-- asked: how do i open a new terminal pane from a script | i get activity not running when trying to use panes | terminal pane api -->
 
 These routes exist so that something running inside a shell — an AI coding agent, a build, a
 script — can open a pane of its own to show its work in, the way it would open a browser tab, and
@@ -150,15 +160,20 @@ destroyed and nothing has recreated it yet — not merely that another app is in
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/v1/panes` | List the windows and panes of the current session |
-| POST | `/v1/panes` | Open a new pane in the current window |
+| POST | `/v1/panes` | Open a new pane, split off the focused pane or one you name |
+| GET | `/v1/panes/{id}` | One pane of the current session, with its window |
 | POST | `/v1/panes/{id}/focus` | Switch to the pane's window and focus it |
+| POST | `/v1/panes/{id}/resize` | Resize a pane opened through this API |
 | POST | `/v1/panes/{id}/write` | Type text into a pane opened through this API |
+| POST | `/v1/panes/{id}/text-field` | Tell the launcher a text field in the pane's program took or lost focus |
 | GET | `/v1/panes/{id}/text?lines=N` | Read the last `N` transcript lines of a pane opened through this API |
+| POST | `/v1/panes/{id}/wait` | Wait until a pane opened through this API shows a given text |
 | POST | `/v1/panes/{id}/close` | Close a pane opened through this API |
 
 **Ownership is the security boundary.** Opening a pane marks it as owned by the API; `write`,
-`text` and `close` answer HTTP 403 `not_owned` for any other pane, including every shell the user
-opened by hand. `GET /v1/panes` and `focus` work on all panes. The token therefore buys a pane, not
+`text`, `wait` and `close` answer HTTP 403 `not_owned` for any other pane, including every shell
+the user opened by hand; so does `resize`. `GET /v1/panes`, `GET /v1/panes/{id}` and `focus` work
+on all panes. The token therefore buys a pane, not
 the user's shells — which is why these routes could come back after the general remote-action
 endpoints were removed.
 
@@ -172,51 +187,132 @@ endpoints were removed.
 - `command` — an argv array, or a string that is run through `sh -c`. Omit it for a plain shell.
   The command runs through the user's login shell (so their `PATH` applies) and the shell stays
   behind when the command exits, exactly like a restored workspace pane.
-- `cwd` — defaults to the home directory. `title` — the session name shown on the pane.
+- `cwd` — defaults to the home directory here; `launcherctl pane open` sends the directory it runs
+  in unless `--cwd` is given. `title` — the session name shown on the pane.
 - `focus` — default `true`; `false` leaves the keyboard where the user has it.
 - `tag` — a free-form label (agent name, task id) that `GET /v1/panes` reports back.
+- `print` — `"id"` answers a successful open with the new pane's id alone, one line of
+  `text/plain`, instead of the JSON below (`launcherctl … --print-id`). A refusal is JSON either
+  way, so check the status before using the body as an id.
 
-Under the `dwindle` pane layout the new pane halves the focused pane along its longer side; under
-the other layouts it splits along the window's longer side and the retained layout re-tiles.
+The new pane splits the focused tile; Auto tile chooses the side and the size. On Home, or with a
+floating pane focused, it opens as a new window instead. `from`, `direction`, `size`, `columns` and
+`rows` are accepted and ignored, so older scripts keep working. The response carries the new
+pane's `id` and `windowId` (the ids `window.open` answers with), the pane record and `layout`:
+`{"ok": true, "id": "6d3f…", "windowId": 3, "pane": {…}, "layout": null}`.
 
 Every pane record looks like:
 
 ```json
 {"id": "6d3f…", "title": "~/proj", "name": "preview", "cwd": "/data/data/com.termux/files/home/proj",
  "pid": 12345, "running": true, "columns": 80, "rows": 24, "focused": false,
+ "window": 2, "floating": false, "geometry": {"left": 80, "top": 0, "columns": 40, "rows": 48},
  "agent": {"tag": "claude-code", "command": ["kitten", "icat", "out.png"], "openedAt": 1756569600000}}
 ```
 
-`agent` is `null` for panes the user opened. `GET /v1/panes` returns
-`{"windows": [{"index", "id", "name", "current", "focusedPane", "panes": […]}], "activePane", "layout"}`.
+`agent` is `null` for panes the user opened. `window` is the id of the window holding the pane (the
+`id` of a window entry below, not its index). `geometry` is where the pane sits in cells, relative
+to its window's pane area; it is worked out from the window's splits, so it is current straight
+after an open or resize even before the pane's own `columns`/`rows` catch up, and it is `null` until
+anything in the window has been drawn. `floating` is true for a pane floating above the splits.
+
+`GET /v1/panes` returns
+`{"windows": [{"index", "id", "name", "current", "focusedPane", "owned", "layout", "panes": […]}], "activePane", "layout", "features"}`.
+A window is `owned` when every pane in it was opened through this API. `features` lists what this
+launcher's pane API can do beyond the basics, so a caller can check for it rather than for a
+version: `placement`, `resize`, `geometry` and `windows`, then `info` (`GET /v1/panes/{id}`),
+`wait` (`POST /v1/panes/{id}/wait`) and `print-id` (`"print": "id"` on an open). An older launcher
+lists fewer of them, or has no `features` at all.
+
+`GET /v1/panes/{id}` answers one pane of the current session, owned or not:
+`{"ok": true, "pane": {…}, "window": {"index", "id", "name", "current", "focusedPane", "owned", "layout"}, "layout": …}`,
+the pane record above, its window's entry from the list (without `panes`) and that window's
+layout. It is how a program learns about the pane it runs in — `launcherctl pane current` asks for
+`$TERMUX_LAUNCHER_PANE` — so it can size and place what it opens next. A pane of another session,
+or no pane at all, is HTTP 404 `pane_not_found`.
+
+For callers that parse JSON: the new pane's id is `.pane.id` after `POST /v1/panes` and `.pane`
+(also `.id`) after `POST /v1/windows`, whose window id is `.windowId`; a pane's place is
+`.pane.geometry` and its size `.pane.columns` and `.pane.rows`, and `.pane.window` is the window's
+`id`. With `jq` installed, `launcherctl pane current | jq .pane.geometry`.
+
+`POST /v1/panes/{id}/resize` takes one of `{"size": 0.7}` (0.1 to 0.9), `{"columns": 60}` or
+`{"rows": 12}` and checks it (HTTP 400 `bad_request`), but Auto tile sizes the panes: a tiled pane
+answers HTTP 409 `no_split` and a floating one HTTP 409 `pane_not_tiled`.
+
+`POST /v1/panes/{id}/text-field` takes `{"focused": true}` or `{"focused": false}` and answers
+`{"ok": true, "action": "raised"|"lowered"|"none"}`: a program that draws its own text fields in a
+pane (a web browser) says when one took or lost focus, and the launcher's keyboard follows, as it
+does for a text field in a Linux app. It works on any pane, owned or not, because it only moves the
+keyboard, and only for the pane that is focused and on screen: a pane on another Workspace or page,
+or one hidden behind Overview or a Linux window, answers `none`. `focused: true` raises the
+keyboard (`raised`) when "Auto keyboard" is on and the keyboard is not already up. `focused: false`
+lowers it (`lowered`) one main-thread turn later, only if a field raised it and nobody raised or
+lowered it by hand since, so a blur followed at once by a focus does not flicker. Focus moving to
+another pane, the pane being hidden, or its session ending forgets the field without lowering. A
+missing or non-boolean `focused` is HTTP 400 `bad_request`; an unknown id is HTTP 404
+`pane_not_found`. A launcher that predates the route answers its generic 404, so a caller treats any
+non-2xx as unsupported.
+
 `write` takes `{"text": "…", "enter": true}` (at most 16 KiB per call; `enter` appends a carriage
 return) and answers 409 `pane_not_running` once the shell has exited. `text` accepts `lines` from 1
 to 500 (default 60). An unknown id is HTTP 404 `pane_not_found`; a pane that could not be opened
 (no session, terminal limit reached, compatibility mode on) is HTTP 409.
 
-Rate limits per minute: list 240, open 30, focus 120, write 240, text 240, close 60.
+`POST /v1/panes/{id}/wait` holds the request until one of the pane's last lines contains a text,
+or matches a regular expression, like `herdr pane wait-output` or polling `text` yourself, without
+the polling:
+
+```json
+{"match": "tests passed", "timeout_ms": 120000, "lines": 60}
+```
+
+- `match` — a literal text, or `regex` — a Java regular expression, matched against each line on
+  its own (so `^` and `$` are the line's ends). Exactly one of the two.
+- `timeout_ms` — 0 to 300000, default 30000. 0 looks once.
+- `lines` — how many of the last lines to search, as for `text` (default 60, at most 500).
+
+The text already in the pane is searched first, so output that came before the wait still counts;
+after that the pane is looked at four times a second. A match answers
+`{"ok": true, "matched": true, "id": "…", "text": "<the newest matching line>", "running": true}`.
+No match in time is HTTP 408 `timeout`, with `"running"` — and a timeout does not mean the command
+did not run, only that the text did not show up: read the pane before running anything again. When
+the pane's shell exits, or the pane is closed, before a match (after one last look) the answer is
+HTTP 409 `pane_not_running`. A missing or empty `match`/`regex`, both at once, a regular expression
+that does not compile, or a `timeout_ms` out of range is HTTP 400 `bad_request`. At most four waits
+run at once; a fifth is HTTP 429 `too_many_waits` until one of them answers. A client must allow the
+request to take as long as `timeout_ms` (`launcherctl pane wait` sets curl's own limit to match).
+
+Rate limits per minute: list 240, pane info 240, open 30, focus 120, resize 120, write 240,
+text 240, wait 240, text-field 240, close 60.
 
 The shell client wraps all of this:
 
 ```sh
-id=$(launcherctl pane open --title preview --no-focus -- kitten icat out.png \
-     | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+id=$(launcherctl pane open --print-id --title tests --no-focus)
 launcherctl pane write "$id" --enter 'make test'
+launcherctl pane wait "$id" --regex 'passed|failed' --timeout 120000
 launcherctl pane read "$id" --lines 40
+launcherctl pane current
 launcherctl pane list
 launcherctl pane focus "$id"
+launcherctl pane open --no-focus -- htop
 launcherctl pane close "$id"
 ```
 
 `launcherctl pane write` reads the text from its arguments, or from stdin when none are given.
 Every `pane` command prints the server's JSON body and exits 1 on an HTTP error, so the error code
-(`not_owned`, `pane_not_found`, …) is always visible to the caller.
+(`not_owned`, `pane_not_found`, …) is always visible to the caller; `--print-id` prints just the id
+on success. A mistake in the command line exits 2 without asking the launcher anything.
 
 ### Windows
+<!-- asked: how do i open a full size window for a command | my api window closed as soon as the command finished | open window command -->
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/v1/windows` | Open a NEW full-size window (not a split) |
+| POST | `/v1/windows/{id}/focus` | Bring a window of the current session to the front |
+| POST | `/v1/windows/{id}/close` | Close a window opened through this API |
 
 A pane shares the screen with whatever else is in the current window; a window is the same kind of
 full-size, own-chip surface `+` in the window strip creates. This route is for a script that wants
@@ -227,27 +323,33 @@ launcher only needs to be running, not in the foreground.
 `POST /v1/windows` takes:
 
 ```json
-{"command": ["tlstore"], "title": "tlstore", "focus": true}
+{"command": ["tlstore"], "title": "tlstore", "cwd": "/data/data/com.termux/files/home", "focus": true}
 ```
 
 - `command` — an argv array, or a string that is run through `sh -c`. Unlike `POST /v1/panes`, this
   is required: a window with nothing to run is just `launcherctl window open`'s job in the
-  interactive UI (Ctrl+Alt+C / the strip's `+`), not this API's. The command runs through the
+  interactive UI (leader+Enter, or the Dock's New pane button), not this API's. The command runs through the
   user's login shell, and the window is the command's: when it exits, the window closes and its
   chip goes with it — unlike a pane opened through `POST /v1/panes`, where the shell stays behind.
   If it was the last window, you are left with an empty home, as when you close the last window
   yourself.
-- `title` — the name shown on the window's chip.
+- `title` — the name shown on the window's chip. `cwd` — the folder the command starts in;
+  defaults to the home directory here, while `launcherctl window open` sends the directory it runs
+  in unless `--cwd` is given.
 - `focus` — default `true`, switches the window strip to it; `false` leaves whichever window is on
   screen alone while the new one keeps running behind it.
+- `print` — `"id"` answers a successful open with the window's pane id alone, one line of
+  `text/plain`, as for `POST /v1/panes`.
 
 The response is flat, not a pane record:
 
 ```json
-{"ok": true, "id": "6d3f…", "window": 2, "columns": 80, "rows": 24}
+{"ok": true, "id": "6d3f…", "pane": "6d3f…", "window": 2, "windowId": 7, "columns": 80, "rows": 24}
 ```
 
-`window` is the new window's index, in the same order `GET /v1/panes` lists windows under.
+`id` and `pane` are both the window's pane id, for the pane routes. `window` is the new window's
+index, in the same order `GET /v1/panes` lists windows under; `windowId` is its `id` there, for the
+window routes below.
 `columns`/`rows` are `0` when the window has not been laid out yet (an unfocused window nobody has
 looked at). The opened pane is owned exactly like one opened through `POST /v1/panes`, so
 `/v1/panes/{id}/write|read|close` reach it the same way — `GET /v1/panes` and `/focus` too. A
@@ -255,17 +357,25 @@ window that could not be opened (no session, terminal limit reached, compatibili
 window could never be given a starting size) is HTTP 409 `window_open_failed`; a missing `command`
 is HTTP 400 `bad_request`.
 
-Rate limit: 30 a minute.
+`POST /v1/windows/{id}/focus` and `/close` take a window `id` from `GET /v1/panes` (or the id of
+any pane in the window) and no body. `focus` works on every window of the current session and
+answers `{"ok": true, "window": {…}}` with the window entry; on screen it switches the window strip
+as a tap on the chip would. `close` only reaches an `owned` window — every pane in it opened through
+this API — and is HTTP 403 `not_owned` otherwise, so a window the user split a shell of their own
+into stays theirs. It answers `{"ok": true, "id": 7, "closed": true, "panes": 1}`. An id that names
+no window of the current session is HTTP 404 `window_not_found`.
+
+Rate limits per minute: open 30, focus 120, close 60.
 
 ```sh
-id=$(launcherctl window open --title tlstore --no-focus -- tlstore \
-     | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+id=$(launcherctl window open --print-id --title tlstore --no-focus -- tlstore)
 launcherctl pane read "$id" --lines 40
-launcherctl pane focus "$id"
-launcherctl pane close "$id"
+launcherctl window focus "$id"
+launcherctl window close "$id"
 ```
 
 ### The on-screen keyboard
+<!-- asked: how do i show the on screen keyboard from a script | the keyboard will not appear even though i called show | show keyboard -->
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -295,11 +405,12 @@ launcherctl keyboard hide --hold   # keep it down until this session shows it ag
 ```
 
 ### Notifications, the progress ring and the clipboard
+<!-- asked: how do i send a notification without a terminal window | my clipboard write did not show up on the phone | notification progress clipboard -->
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/v1/notify` | A message in the phone's notification shade — what `OSC 99` sends |
-| POST | `/v1/progress` | The progress ring on a window chip — what `OSC 9;4` sets |
+| POST | `/v1/progress` | The progress ring on a window's title — what `OSC 9;4` sets |
 | POST | `/v1/clipboard` | Put text on the Android clipboard — what an `OSC 52` write does |
 | GET | `/v1/clipboard` | Read the Android clipboard — what an `OSC 52` query answers |
 
@@ -368,7 +479,7 @@ answer with their own codes rather than a generic one:
   write from a pane keeps the on-screen rule, since any program printing to a pane can emit one.
 - Reading needs the launcher on screen. Off screen, `GET /v1/clipboard` answers 409
   `launcher_not_visible` — Android only lets the focused app read the clipboard anyway.
-- Reading also needs **Settings → Terminal → Let programs read the clipboard** (on by default), the
+- Reading also needs **Settings → Workspace → Clipboard → Let programs read the clipboard** (on by default), the
   same switch that gates `OSC 52` queries. Off, `GET /v1/clipboard` is 403 `clipboard_read_disabled`.
 
 There is no separate clipboard history to keep in step: the Android clipboard is the one clipboard
@@ -396,6 +507,7 @@ with that id, as `OSC 99`'s `p=close` does, and answers `{"ok": true, "pane": "�
 `launcherctl notify --close ID [--pane ID]`.
 
 ### Notification history
+<!-- asked: how do i view my saved notification history | no notifications are being recorded for my apps | notification history log -->
 
 A per-app log of notifications that a process in the shell can query: an agent asked to "make a
 task list from my work email notifications over the last week" runs one command. It is **opt-in
@@ -466,7 +578,22 @@ The history lives in `~/.launcherctl/launcher.db`, readable by anything running 
 that is why it is opt-in per app. The older `notifications.jsonl` mirror is gone and is deleted
 the first time the new store opens.
 
+### POST /v1/layout
+<!-- asked: how do i change the home screen layout through the api | my layout update was rejected as invalid | set home layout -->
+
+One layout document (ADR 0020). Body `{"op":"get","kind":"home"}` answers
+`{"ok":true,"kind":"home","layout":{...}}`. Body `{"op":"set","kind":"home","layout":{...}}`
+validates the document and writes it whole, then re-dresses the live chrome. `set` replaces the
+document: fields left out fall back to their defaults. A known field whose value the launcher
+cannot read (a bad placement edge, `icon_size` not s/m/l/xl, a negative
+`*_order`, a size outside its range) answers 400 `invalid_layout` with the field named and the
+stored document unchanged; fields this build does not know are accepted. An unknown kind
+answers 400 `bad_kind`. Kinds:
+`home`, `terminal`, `terminal_minimal`, `sizes`; `display` is accepted and is the Terminal's
+document.
+
 ### Device routes: vibrate, torch, battery, volume, toast, wallpaper
+<!-- asked: how do i change the wallpaper using the api | my torch api request keeps returning an error | set wallpaper -->
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
@@ -528,17 +655,62 @@ launcherctl wallpaper set ~/pics/a.jpg --lock   # --home | --lock | --both (defa
 launcherctl wallpaper get
 ```
 
+### Root system routes: lock, reboot, wifi, data, airplane, dnd
+<!-- asked: how do i reboot the phone through the api | i get root unavailable when trying to toggle wifi | root reboot -->
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| POST | `/v1/root/lock` | none | `{"ok": true}` |
+| POST | `/v1/root/reboot` | `{"target": "system"}` (`target`: `system`, `recovery`, `bootloader`; default `system`) | `{"ok": true}` |
+| POST | `/v1/root/wifi` | `{"on": true}` | `{"ok": true}` |
+| POST | `/v1/root/data` | `{"on": true}` | `{"ok": true}` |
+| POST | `/v1/root/airplane` | `{"on": true}` | `{"ok": true}` |
+| POST | `/v1/root/dnd` | `{"on": true}` | `{"ok": true}` |
+
+System actions that Android only lets a root shell do. Each runs one command through the
+launcher's root shell and waits up to 10 s for it. They need no pane and no visible launcher; the
+same bearer token applies, with a per-route rate limit (30 a minute, 3 for reboot).
+
+- `lock` turns the screen off.
+- `reboot` restarts the phone, into recovery or the bootloader when asked. The answer comes back
+  as soon as the command is sent, since the restart ends the shell. It is off until the user turns
+  on "Let launcherctl restart the phone" under Settings, Privileged access: 403
+  `reboot_not_allowed` while it is off. An unknown `target` is 400 `bad_request`.
+- `wifi`, `data`, `airplane` and `dnd` turn the setting on or off. `on` must be `true` or `false`,
+  else 400 `bad_request`. `dnd` on means priority-only interruptions.
+- Every route answers 409 `root_unavailable` when root access is not active, 500 `command_failed`
+  (with the shell's message) when the command reports an error, and 504 `timeout` when it does not
+  finish in time.
+
 ### Agent status and the display's GPU
+<!-- asked: how do i check my coding agent status in a pane | the gpu profile endpoint does not list my phone | agent status -->
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/v1/panes/{id}/agent` | `{"state": "working\|blocked\|idle\|clear", "agent": "name"}`: what the coding agent in that pane is doing, shown on the window chips and in Sessions (`launcherctl agent`) |
+| POST | `/v1/panes/{id}/agent` | `{"state": "working\|blocked\|idle\|clear", "agent": "name"}`: what the coding agent in that pane is doing, shown on the window titles (`launcherctl agent`) |
 | POST | `/v1/agents/hooks` | Write the four Claude Code hooks that send those states into `~/.claude/settings.json`, leaving existing hooks alone (`launcherctl agent install-hooks`) |
-| GET | `/v1/x11/gpu` | Which graphics profile fits this phone for Linux apps: `gpu`, `recommended`, every `profiles` entry with `reason`, `installed`, `packages`, `env` and `server`, and `env_text`. `?format=env` answers the exports as shell lines (`launcherctl x11 gpu [--env]`) |
+| GET | `/v1/x11/gpu` | Which graphics profile fits this phone for Linux apps: `gpu`, `recommended`, every `profiles` entry with `reason`, `installed`, `packages`, `env` and `server`, and `env_text`. `?format=env` answers the exports as shell lines (`launcherctl x11 gpu [--env]`); `?format=wayland-env&profile=P&x=:N` the exports an app picked to `P` gets in a Linux window |
 
 See [Agent status](Agent_Status.md) and [The Linux display](X11_Display.md#gpu-acceleration-for-your-apps).
 
+### The media helper's reports
+<!-- asked: how do i report media player changes to the launcher | my media player name was rejected by the api | media player status -->
+
+The launcher's media helper reports what Linux media players and sound streams are doing through
+these; nothing else needs them. Background-safe, and ignored while Media controls is off.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/v1/media/player?name=N&pid=P` | Body: what `dbus-send --print-reply` printed for the MPRIS player's `Properties.GetAll`; `pid` owns the name (`launcherctl media player`) |
+| POST | `/v1/media/gone?name=N` | The player left the bus (`launcherctl media gone`) |
+| POST | `/v1/media/seeked?name=N&position=US` | The player jumped to `US` microseconds (`launcherctl media seeked`) |
+| POST | `/v1/media/streams?playing=COUNT` | How many streams play through the launcher's sound server (`launcherctl media streams`) |
+
+`name` must be an MPRIS bus name (`org.mpris.MediaPlayer2.*`); anything else is `400 bad_request`.
+See [Sound for Linux apps](X11_Display.md#sound-for-linux-apps).
+
 ### OpenAI-compatible
+<!-- asked: how do i chat with the local ai model | my openai compatible request is not getting a response | local ai chat -->
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -555,10 +727,24 @@ See [Agent status](Agent_Status.md) and [The Linux display](X11_Display.md#gpu-a
 | POST | `/v1/ai/speak/stop` | Stops whatever the phone is reading aloud |
 | POST | `/v1/ai/images/generations` | Text to image with an MNN diffusion model (Stable Diffusion 1.5, Taiyi, Sana); see [`POST /v1/ai/images/generations`](#post-v1aiimagesgenerations) |
 | POST | `/v1/ai/images/cancel` | Discards the image generation in flight (the engine cannot stop mid-run) |
+| POST | `/v1/ai/subject` | `tai subject`: downloads the subject model (ormbg, U-2-Net or the SAM encoder) when missing, then makes the mask of one photo; with no model named the phone's own choice is used; answers the run's result with its timings and memory figures |
+| POST | `/v1/ai/subject/cancel` | Stops the subject model's download or run in flight |
+| GET | `/v1/ai/layered` | `tai layered status`: the models a Layered photo needs on this phone, their sizes and what is installed |
+| POST | `/v1/ai/layered/download` | `tai layered download`: downloads the whole set as one job with one progress figure |
+| POST | `/v1/ai/layered/cancel` | Stops the set's download in flight |
+| POST | `/v1/ai/layered/delete` | `tai layered delete`: removes the subject and tap-to-choose models (not the depth model) and forgets which subject model the phone runs |
+| POST | `/v1/ai/layered/make` | `tai layered make`: makes a Layered photo of one photo (download, depth, subject, fill, save) and answers when it ends |
+| POST | `/v1/ai/layered/make/cancel` | Stops the make in flight and removes its folder |
+| GET | `/v1/ai/layered/photos` | `tai layered list`: the made Layered photos, newest first |
+| POST | `/v1/ai/layered/remove` | `tai layered remove ID`: deletes a Layered photo's folder |
+| POST | `/v1/ai/layered/apply` | `tai layered apply ID`: makes a made Layered photo the wallpaper, as a photo set from the picker |
+| POST | `/v1/ai/layered/clear` | `tai layered clear`: keeps the same photo as the wallpaper, drawn without its layers |
+| POST | `/v1/ai/layered/tap` | `tai layered tap ID X Y`: one tap-to-choose tap on a made Layered photo, its mask written to a file, not saved into the photo |
 
 OpenAI `/v1/*` streaming uses Server-Sent Events (`text/event-stream`) and ends with `data: [DONE]`.
 
 #### `GET /v1/models` metadata
+<!-- asked: how do i check installed model capabilities | my model metadata shows wrong backend | model info list -->
 
 Each entry in the standard OpenAI-shaped `data` array includes On-device AI metadata prefixed with an underscore so existing OpenAI clients ignore it:
 
@@ -589,6 +775,7 @@ Besides the OpenAI `data` array, the response has a top-level `models` array in 
 `GET /v1/models/{id}` returns the single matching object (HTTP 404 if unknown).
 
 #### `POST /v1/embeddings`
+<!-- asked: how do i get text embeddings | embedding result missing token count | text embeddings -->
 
 OpenAI-compatible embeddings endpoint. Only models that advertise `text_embeddings` in their `/v1/models` `_capabilities` array are accepted; others return `capability_not_supported`. `input` may be a string or an array of strings (at most `_endpoint_max_batch` entries, currently 64; a larger batch returns `413 batch_too_large` naming the limit, never a silent drop), and the response returns one OpenAI `embedding` item per input in the same order.
 
@@ -611,6 +798,7 @@ The embedder's `/v1/models` entry additionally carries `_endpoint_dimensions` (t
 EmbeddingGemma ships fixed-shape graphs per context window (`seq256`, `seq512`, `seq1024`, `seq2048`); every input costs the full window regardless of how short it is. When a new EmbeddingGemma download fetches a graph bigger than `seq512`, it also fetches the smaller `seq256`/`seq512` siblings alongside it, best effort. When more than one window graph is installed next to each other, TAI routes each input independently to the smallest installed window it fits in (prefix + body + BOS/EOS), only falling back to the largest window — and truncating the body, as always — when nothing fits; this is transparent to the request and response shape. `_endpoint_context_window` reports the largest installed window, and a new field, `_endpoint_windows`, lists every installed window ascending, for example `[256, 512, 1024]`, so a client can tell a single-graph install (`_endpoint_windows` has one entry) from a multi-window one.
 
 #### `POST /v1/ai/images/generations`
+<!-- asked: how do i generate ai images | image generation failed on my phone | generate image -->
 
 Text-to-image through the MNN Diffusion engine, on the GPU (OpenCL) by default. The body follows OpenAI's
 image generation shape, with a few additions:
@@ -651,11 +839,84 @@ Image models never appear in `/v1/models` or the chat lists, and `tai load` answ
 `tai image "prompt" [--model ID | --model-dir DIR] [--type sd15|taiyi|sana] [--out FILE.png] [--steps N] [--seed N] [--size WxH] [--cfg X] [--image IN.png] [--cpu] [--memory-mode 0|1|2]`
 calls this route (progress on stderr, the PNG saved to `--out`, default `./tai-image-<time>.png`; Ctrl-C and `tai image --stop` cancel; `tai --json image ...` prints the response).
 
+#### `POST /v1/ai/subject`
+<!-- asked: how do i remove photo background | subject mask not enough memory | subject mask -->
+
+`POST /v1/ai/subject` takes `{photo, output, model: "ormbg"|"u2net"|"sam2-encoder", accelerator:
+"cpu"|"gpu"|"auto", stream}` and makes the 8-bit grey mask of the photo's main subject (white = subject) at the photo's
+aspect, downloading the model first when it is missing (mobile data allowed). With no `model` and no `accelerator` the
+phone's own choice is used: ormbg on the GPU first; where the GPU cannot open it, or a run of it ends `insufficient_memory`,
+U-2-Net on the CPU; where U-2-Net also ends `insufficient_memory` the phone has no subject model and the answer is
+`no_subject_model` until the set is deleted or the app's version changes. What worked (or failed for want of memory) is
+remembered, and the result's `model` says which ran. `model` forces a model (on the CPU unless `accelerator` says otherwise);
+`accelerator` alone forces the path for the phone's model and tries nothing else. `floorMb` is a measurement option (CLI `--floor-mb N`, for measuring: lowers the free-memory floor for this run): the soft floor becomes N MB, clamped to 256..1536, the hard stop half of it, and the system low-memory flag alone no longer cancels; a value that is not a whole number is `bad_request`.
+`sam2-encoder` only times the SAM 2.1 Tiny image encoder: it needs no `output`, writes no file and answers
+`maskWritten: false`. `auto` opens the model on the GPU with the CPU beside it for the ops the GPU refuses
+(`acceleratorUsed` is `gpu+cpu`); `gpu` never falls back. It answers the result object with status 200 whether the run worked or not: `ok`, `cancelled`, `code`, `message`,
+`model`, `acceleratorRequested`, `acceleratorUsed` (empty when no graph was made; a GPU graph that cannot be made fails as
+`gpu_unavailable` and never falls back to the CPU), `loadMs`, `inferenceMs`, `totalMs`, `rssBeforeBytes`, `hwmAfterBytes`
+and `lowestAvailableBytes` (-1 when not measured), `floorBytes` and `hardFloorBytes` (the free-memory floors the run was guarded by). A run that would leave the phone under 1.5 GB of free memory is stopped
+with `insufficient_memory`. With `stream` and `X-TAI-Output: text` the answer is lines: `download N`, `stage NAME N`, then
+`done PATH`, `timed no mask written` or `error TEXT` and `measure TEXT` lines. The result also carries `maskWritten`.
+
+`tai subject --image PHOTO --out MASK.png [--model ormbg|u2net|sam2-encoder] [--accelerator
+cpu|gpu|auto]` (`tai subject --image PHOTO --model sam2-encoder` needs no `--out`) calls this route (`tai subject --stop` and Ctrl-C
+cancel; `tai --json subject ...` prints the result object and exits non-zero unless `ok`).
+
+#### `/v1/ai/layered`
+<!-- asked: how do i make layered photo | layered model download failed | layered photo -->
+
+The models a Layered photo needs are one set per phone: its depth model, the subject model it runs (ormbg, about 176 MB,
+until the phone is known to need U-2-Net, about 88 MB, or to have no subject model) and the two tap-to-choose models.
+About 328 MB with ormbg and 240 MB with U-2-Net; the depth model alone where no subject model runs.
+
+`GET /v1/ai/layered` answers `{ok, ready, subject: "unknown"|"ormbg"|"u2net"|"none", totalBytes, missingBytes, models:
+[{id, role: "depth"|"subject"|"tap_to_choose", sizeBytes, installed}]}`.
+
+`POST /v1/ai/layered/download` takes `{allowMetered, stream}` and downloads what the set is missing as one job, answering
+`{ok, cancelled, code, message, modelId, doneBytes, bytesToFetch, setBytes}` with status 200 whether it worked or not.
+The size to fetch is known before the first byte (`bytesToFetch`). `allowMetered` (default false) lets a transfer
+that was paused for the network go on over mobile data; without it the call ends as `download_paused` and the transfer
+goes on by itself on an unmetered network. Codes: `download_failed`, `hash_mismatch` (a file failed its check; download
+again), `no_space`, `download_paused`, `download_start_failed`, `download_busy` (one at a time), `cancelled`. An
+interrupted download continues where it stopped when the call is made again. With `stream` and `X-TAI-Output: text` the answer
+is lines: `size MB` (the whole megabytes to fetch), `download PERCENT`, then `done`, `cancelled` or `error CODE: message`.
+`POST /v1/ai/layered/cancel` stops it. `POST /v1/ai/layered/delete` removes the subject and tap-to-choose models
+(never the depth model, which photo shader wallpapers also use) and forgets the remembered subject choice: `{ok, deleted: [ids], failed: [ids]}`.
+
+`POST /v1/ai/layered/make` takes `{photo, id, level, stream}` and makes a Layered photo of the photo at that path, in the
+app's own process (the models run in the AI runtime process as for `tai subject`), as one job with the steps `download`,
+`depth`, `subject`, `fill` and `save`. `id` instead of `photo` retries a failed make and skips the steps whose files are
+already in its folder. `level` (0 to 1) is where the depth map is cut when the front is a depth cut: on a phone that runs no subject model, or
+for a photo the subject model found no clear subject in. It answers
+when the make ends, with status 200 whether it worked or not: `{ok, cancelled, code, message, id, folder, front:
+"subject"|"depth"|"none", model, empty, level, ms: {download, depth, subject, fill, save}}`; `front` is `none` when the photo
+has no usable front (the make still completes). One make at a time (`make_busy`); other codes are the depth and subject
+runs' (`insufficient_memory`, `photo_unreadable`, `depth_busy`, `runtime_unavailable`, `run_failed` for a step that
+crashed) and the download's. `message` is the sentence the launcher's own screens show for that failure; read `code` to
+tell failures apart. Every failure is also one `layered_make_fail` line in the AI event log, with its step and code. The files are `photo.*`, `depth.png`, `subject.png`, `background.png` and `choices.json` under
+`files/wallpaper/layered/<id>/`. With `stream` and `X-TAI-Output: text` the answer is lines: `step NAME STEPPERCENT PERCENT`,
+then `done ID FOLDER` and `measure` lines, `cancelled` or `error CODE: message`; a client that leaves cancels the make.
+`POST /v1/ai/layered/make/cancel` stops it and removes its folder. `GET /v1/ai/layered/photos` answers `{ok, photos: [{id,
+folder, front, model, empty, level, createdAt}]}` and `POST /v1/ai/layered/remove` with `{id}` answers `{ok, removed, code, message}`.
+`POST /v1/ai/layered/tap` takes `{id, x, y, add, out, remake}` (x and y 0 to 1 across the whole photo, `out` an absolute
+path for the object's 256 x 256 grey mask, `remake` `cpu` or `gpu` to make the photo's features again first) and runs one
+tap as the making screen does, without saving it into the photo. It answers `{ok, code, message, id, x, y, add, out, tap,
+encoded, frontPercentBefore, frontPercentAfter}`: `tap` is the decoder's result with `detail` (its three `scores`, `best`,
+`covered` and `coveredPercent`, `logitMin` and `logitMax`, `warm`, `readMs`, `heldBytes` and each feature map's
+`min`, `max`, `meanAbs` and `nonFinite`), `encoded` the encoder's result when it ran. Rate limit: 30 a minute.
+
+`tai layered [status|download|cancel|delete|list|remove ID|tap ID X Y [--remove] [--out MASK.png] [--remake cpu|gpu]|make --image PHOTO [--level 0-1] [--id ID]|make --stop]` calls these
+routes (`tai layered download` and `make` allow mobile data, show their progress; Ctrl-C cancels; `tai --json layered ...`
+prints the response).
+
 #### `POST /v1/tokenize`
+<!-- asked: how do i count text tokens | tokenize not supported for my model | count tokens -->
 
 `{model, input}` in, `{tokens: n}` out: the installed embedding model's own tokenizer, with no task prefix and no BOS/EOS framing added — just the raw count, so a client can split long text on real token counts instead of estimating from characters. Only the `.tflite` EmbeddingGemma (`embeddinggemma-300m`) exposes a tokenizer; an EmbeddingGemma 2 `.litertlm` model and every other backend return `501 capability_not_supported` ("Tokenize is only available for .tflite embedding models; .litertlm models expose no tokenizer."). Rate limit: 120 a minute.
 
 ### Ollama-compatible
+<!-- asked: how do i use ollama api | ollama pull returns 501 error | ollama api -->
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -672,6 +933,7 @@ calls this route (progress on stderr, the PNG saved to `--out`, default `./tai-i
 Ollama `/api/chat` and `/api/generate` stream newline-delimited JSON (NDJSON) by default. Ollama registry operations (`pull`, `create`, `push`, `copy`, `delete`) are not emulated because Ollama/GGUF packages are not LiteRT-LM or MNN packages. Install models from the On-device AI catalog or import flow instead.
 
 ### Model management
+<!-- asked: how do i import a local model | model download is stuck at 50 percent | manage models -->
 
 These routes are used by the `tai` CLI and the Settings UI. They share the same auth as the inference routes.
 
@@ -707,6 +969,8 @@ These routes are used by the `tai` CLI and the Settings UI. They share the same 
 | POST | `/v1/ai/tier` | Developer override of the RAM tier: `{"tier": "1\|2\|3\|auto"}`; no `tai` flag. The reply also carries `memoryMode` (`relaxed` or `unrestricted`, read-only) |
 | POST | `/v1/auth/rotate` | Rotate the API token and rewrite discovery files |
 
+A load that Android closes the runtime for (a `tai_runtime_crashed` error with `exitReason: "low_memory"`) is not held against the accelerator for good: automatic loads try it again once at the full window after a few minutes, and the load plan's `memoryBudget` reports that as `retriedAfterLowMemory: true`. A load that names its accelerator is tried right away at the smallest window.
+
 `POST /v1/ai/runtime/preflight` checks ABI, API level, bundled native libraries, model package readability/format, memory, accelerator policy, and known backend history without touching native LiteRT-LM/MNN runtime code.
 
 `POST /v1/ai/benchmarks/run` takes:
@@ -716,7 +980,7 @@ These routes are used by the `tai` CLI and the Settings UI. They share the same 
  "compare": false, "eagle": false, "force": false, "stream": true}
 ```
 
-- `models` — an array of ids (or a single `model`); omitted, the default assistant model. Each must be an installed chat model (`404 model_not_found`, `404 model_file_missing`, `400 capability_not_supported`).
+- `models` — an array of ids (or a single `model`); omitted, the Default model. Each must be an installed chat model (`404 model_not_found`, `404 model_file_missing`, `400 capability_not_supported`).
 - `preset` — `quick` (each test once) or `standard` (twice, the median kept; the default). Anything else is `400 bad_preset`.
 - `processors` — `cpu`, `gpu` or both; omitted, the processor an automatic load would pick.
 - `compare` — run both processors where the model and phone support them, each as its own entry.
@@ -727,12 +991,14 @@ These routes are used by the `tai` CLI and the Settings UI. They share the same 
 A run already in progress is `409 benchmark_running`; a busy runtime is `409 runtime_busy`.
 
 ## Streaming Notes
+<!-- asked: how do i read streaming chat responses | sse stream never ends | chat stream -->
 
 - OpenAI endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/responses`) use SSE (`text/event-stream`) and terminate with `data: [DONE]`.
 - Ollama endpoints (`/api/chat`, `/api/generate`) use NDJSON: one JSON object per line, final object flagged `done: true`.
 - Non-streaming requests return a single JSON body.
 
 ## Rate Limiting
+<!-- asked: how do i fix http 429 error | api keeps returning rate limited | rate limit -->
 
 Each protected route has its own token-bucket rate limiter. When a bucket is exhausted the server returns HTTP `429 Too Many Requests` with a `Retry-After: <seconds>` header indicating when the bucket refills. The error body uses the standard error envelope (see below).
 
@@ -742,10 +1008,10 @@ Limits are per-route, not global, so heavy generation traffic does not starve un
 | --- | ---: |
 | `POST /v1/apps/launch` | 30 |
 | `POST /v1/auth/rotate` | 5 |
-| `GET /v1/panes`, `POST /v1/panes/{id}/write`, `GET /v1/panes/{id}/text` | 240 |
+| `GET /v1/panes`, `GET /v1/panes/{id}`, `POST /v1/panes/{id}/write`, `GET /v1/panes/{id}/text`, `POST /v1/panes/{id}/wait`, `POST /v1/panes/{id}/text-field` | 240 |
 | `POST /v1/panes`, `POST /v1/windows` | 30 |
-| `POST /v1/panes/{id}/focus` | 120 |
-| `POST /v1/panes/{id}/close` | 60 |
+| `POST /v1/panes/{id}/focus`, `POST /v1/panes/{id}/resize`, `POST /v1/windows/{id}/focus` | 120 |
+| `POST /v1/panes/{id}/close`, `POST /v1/windows/{id}/close` | 60 |
 | `POST /v1/panes/{id}/agent` | 600 |
 | `POST /v1/agents/hooks` | 10 |
 | `POST /v1/keyboard/show`, `POST /v1/keyboard/hide` | 240 each |
@@ -759,6 +1025,8 @@ Limits are per-route, not global, so heavy generation traffic does not starve un
 | `POST /v1/volume`, `POST /v1/toast` | 60 each |
 | `POST /v1/wallpaper` | 6 |
 | `GET /v1/wallpaper` | 30 |
+| `POST /v1/root/lock`, `/wifi`, `/data`, `/airplane`, `/dnd` | 30 each |
+| `POST /v1/root/reboot` | 3 |
 | `GET /v1/models`, `GET /v1/ai/status`, `GET /v1/ai/runtime`, `GET /v1/ai/models`, `GET /v1/ai/models/downloads`, `GET /v1/ai/benchmarks` | 120 each |
 | `POST /v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings` | 60 each |
 | `POST /v1/tokenize` | 120 |
@@ -767,6 +1035,8 @@ Limits are per-route, not global, so heavy generation traffic does not starve un
 | `POST /v1/ai/speak/stop` | 120 |
 | `POST /v1/ai/images/generations` | 12 |
 | `POST /v1/ai/images/cancel` | 60 |
+| `POST /v1/ai/subject` | 12 |
+| `POST /v1/ai/subject/cancel` | 60 |
 | `POST /v1/ai/models/import`, `/download`, `/download-catalog`, `/load`, `POST /v1/ai/runtime/load` | 20 each |
 | `POST /v1/ai/models/downloads/cancel`, `/pause`, `/resume`, `/prioritize`, `POST /v1/ai/models/delete` | 30 each |
 | `POST /v1/ai/models/unload`, `/v1/ai/runtime/unload`, `/preflight`, `/keep-warm`, `/cancel` | 60 each |
@@ -780,6 +1050,7 @@ Limits are per-route, not global, so heavy generation traffic does not starve un
 | `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings` | 60 each |
 
 ## Error Envelope
+<!-- asked: how do i read api error envelope | got 401 unauthorized on local api | api error -->
 
 OpenAI-style routes (`/v1/*`) return a nested OpenAI error object:
 
@@ -801,9 +1072,10 @@ Ollama-style routes (`/api/*`) return a flat error string in the Ollama conventi
 }
 ```
 
-Rate-limit errors use `type: "rate_limit_error"` on `/v1/*` and the same flat `error` string on `/api/*`. HTTP status codes follow OpenAI/Ollama conventions (`400`, `401`, `404`, `409`, `429`, `500`, `501`).
+Rate-limit errors use `type: "rate_limit_error"` on `/v1/*` and the same flat `error` string on `/api/*`. HTTP status codes follow OpenAI/Ollama conventions (`400`, `401`, `404`, `409`, `429`, `500`, `501`), plus `408` for a pane wait that timed out.
 
 ## Terminal LLM Client Configuration
+<!-- asked: how do i set openai base url | terminal client cannot connect to api | api token -->
 
 On-device AI exposes OpenAI-compatible HTTP endpoints so terminal clients such as `aichat`, `aider`, `tmuxai`, or any tool that reads `OPENAI_BASE_URL` / `OPENAI_API_KEY` can drive the local model runtime.
 
@@ -832,6 +1104,7 @@ export OPENAI_API_KEY="local"
 ```
 
 ### Example: list and call a LiteRT model
+<!-- asked: how do i call a litert model | litert model chat request failed | call model -->
 
 ```sh
 MODEL=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
@@ -842,6 +1115,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" 
 ```
 
 ### Example: call an MNN model
+<!-- asked: how do i call an mnn model | mnn model was rejected by backend | mnn model -->
 
 MNN models route through the bundled MNN backend. Only models whose `_backend` field equals `mnn-llm` should be requested via MNN. Current MNN catalog models are chat/code models; image, audio, and embeddings requests are rejected unless the model advertises that endpoint capability.
 
@@ -858,16 +1132,19 @@ Inspect `/v1/models` first to confirm both `_backend == "mnn-llm"` and the endpo
 ## Security Model
 
 ### Attack Surface
+<!-- asked: how do i protect my api token | token theft exposed local api | api security -->
 - Localhost API reachable from local device processes.
 - Token theft enables API calls.
 - Inference output may reflect model/package content.
 
 ### Bind Mode
+<!-- asked: how do i enable lan mode | lan session expired too soon | lan mode -->
 - Default: `localhost` — server bound to `127.0.0.1`. Only processes on the device can reach the API.
 - Opt-in: `lan` — server bound to `0.0.0.0`. Any device on the local network can reach the API. **LAN mode always requires the token** even when the localhost token-optional toggle is off.
 - LAN exposure is time-boxed: 12 hours after it is enabled the server rebinds to `127.0.0.1` and rotates the API token. Requests arriving after the window closes get `403 lan_session_expired`. The endpoint settings JSON carries `lanSessionStartedAt`, `lanSessionExpiresAt`, and `lanSessionExpired`.
 
 ### Mitigations Implemented
+<!-- asked: how do i secure bearer token | cors blocked my browser request | bearer token -->
 - Bearer token auth (or `X-Api-Key`), startup-generated random token.
 - Constant-time token comparison.
 - Token-optional toggle only loosens localhost auth; LAN always enforces.
@@ -885,6 +1162,7 @@ Inspect `/v1/models` first to confirm both `_backend == "mnn-llm"` and the endpo
 - Media referenced by chat requests is bounded: local paths must resolve under the Termux home or shared storage (never `~/.launcherctl`), and remote URLs must resolve to public addresses, re-checked at every redirect hop.
 
 ### LAN Opt-In Considerations
+<!-- asked: how do i use lan mode safely | lan mode sends token in plain text | lan security -->
 - LAN mode (`bindMode: lan`) is opt-in and surfaces a `lanWarning` field in the endpoint settings JSON plus the `tai` CLI help text.
 - Treat the bearer token as a network secret whenever LAN mode is active. Do not paste it into shell history, screenshots, or shared notes.
 - Rotate the token (`POST /v1/auth/rotate`) after temporarily enabling LAN mode if the token may have been observed.
@@ -892,12 +1170,13 @@ Inspect `/v1/models` first to confirm both `_backend == "mnn-llm"` and the endpo
 - LAN mode is unencrypted: requests are plain HTTP, so the bearer token is visible to anyone on the network. Treat every LAN session as one where the token has already been observed — that is why the window expires and rotates on its own.
 
 ### Remaining Security Considerations
+<!-- asked: how do i limit localhost access | same app can read my token | localhost trust -->
 - Localhost token auth still depends on local process trust.
 - If same app UID ecosystem is compromised, token can be read.
 - LAN mode trusts every device on the local network; it does not implement per-device authentication, and it carries the token in cleartext.
 - Consider Unix domain sockets for tighter local access boundaries in future.
 - The pane routes' exposure window is now the launcher process's lifetime, not just its time on
-  screen. This does not add capabilities — ownership still confines `write`/`text`/`close` to panes
+  screen. This does not add capabilities — ownership still confines `write`/`text`/`wait`/`close` to panes
   opened through the API, and nothing here can bring the launcher to the Android foreground on its
   own — but the same token now reaches a pane for longer.
 - The signal routes give the token what any program in a shell already has through escape
@@ -908,20 +1187,24 @@ Inspect `/v1/models` first to confirm both `_backend == "mnn-llm"` and the endpo
 ## Troubleshooting
 
 ### Token errors (`401`)
+<!-- asked: how do i fix 401 token error | token rotation did not work | fix 401 -->
 - Read the current token: `cat ~/.launcherctl/token`.
-- Rotate it with `POST /v1/auth/rotate` or from **Settings → On-device AI → OpenAI endpoint → Recreate token**, then re-run your command.
+- Rotate it with `POST /v1/auth/rotate` or from **Settings → AI features → On-device AI → OpenAI endpoint → Recreate token**, then re-run your command.
 - If you turned **Require API token** off, confirm you are still on `localhost` bind mode — LAN mode always requires the token.
 
 ### `Connection refused`
+<!-- asked: how do i fix connection refused | api server is not running -->
 - Reopen Termux Launcher so the server starts.
 - Check `~/.launcherctl/endpoint` for the current port.
 - Run `tai status`.
 
 ### Rate limited (`429`)
+<!-- asked: how do i handle 429 rate limit | api keeps saying too many requests | wait and retry -->
 - Wait for the `Retry-After` interval and retry.
 - Space out polling loops; limits are per-route.
 
 ## Performance Notes
+<!-- asked: how do i switch ai models | only one model loads at a time | model switching -->
 
 - The server is request-driven and avoids polling loops.
 - Inference is offloaded to the isolated `:tai_runtime` process; the launcher UI/API process stays alive if the native runtime crashes.

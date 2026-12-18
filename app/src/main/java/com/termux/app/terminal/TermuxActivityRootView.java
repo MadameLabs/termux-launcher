@@ -479,16 +479,35 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
             // display cutout in. The horizontal cutout is handled below the root: the content root
             // pads itself away from it, and in landscape the dock rail sits in that very column, so
             // a root that also padded for it pushed both a whole cutout inward (the terminal started
-            // a second cutout width from the edge). The legacy top inset also retains the camera
-            // height on HyperOS in fullscreen. Use the visible status bar for the top, so hiding
-            // it gives that band back to the content. Keep bottom handling for the IME unchanged.
+            // a second cutout width from the edge). Keep the bars, drop the cutout.
             androidx.core.graphics.Insets sides = horizontalRootInsets(compat);
+            // The same fold on top: with the status bar hidden (fullscreen) the legacy padding
+            // fell back to the cutout and left an empty band the height of the camera's row.
+            int top = topRootInset(compat);
+            // The navigation inset is no longer the root's: the content container keeps it clear
+            // for everything but the stack, whose dock reaches under it (BottomInsets). With the
+            // system keyboard visible the root fits the window as it always has.
+            int bottom = com.termux.app.place.BottomInsets.rootPaddingPx(
+                compat.isVisible(WindowInsetsCompat.Type.ime()), v.getPaddingBottom(),
+                compat.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout()).bottom);
             if (v.getPaddingLeft() != sides.left || v.getPaddingRight() != sides.right
-                || v.getPaddingTop() != mStatusBarHeight) {
-                v.setPadding(sides.left, mStatusBarHeight, sides.right, v.getPaddingBottom());
+                || v.getPaddingTop() != top || v.getPaddingBottom() != bottom) {
+                v.setPadding(sides.left, top, sides.right, bottom);
             }
             return result;
         }
+    }
+
+    /**
+     * The top padding the root should carry: the status bar while it shows, and the top cutout only
+     * then (the bar is normally at least as tall). With the bar hidden the window claims the whole
+     * top edge, cutout included, as fullscreen asks.
+     */
+    static int topRootInset(@NonNull WindowInsetsCompat insets) {
+        int statusBar = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+        if (statusBar <= 0) return 0;
+        return Math.max(statusBar, insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top);
     }
 
     /**

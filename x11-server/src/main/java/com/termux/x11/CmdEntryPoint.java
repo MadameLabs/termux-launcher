@@ -27,10 +27,18 @@ import dalvik.annotation.optimization.CriticalNative;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.URL;
+import java.util.Arrays;
 
 @Keep @SuppressLint({"StaticFieldLeak", "UnsafeDynamicallyLoadedCode"})
 public class CmdEntryPoint extends ICmdEntryInterface.Stub {
     public static final String ACTION_START = "com.termux.x11.CmdEntryPoint.ACTION_START";
+    /**
+     * {@code TERMUX_X11_HEADLESS=1}: a server only for X clients, never offered to the launcher.
+     * The GPU benchmark starts one to measure in; announced, the launcher's display window would
+     * adopt it and be torn down when the benchmark stops it. X clients connect through the socket
+     * as usual, the screen keeps the server's default size, and nothing ever draws it.
+     */
+    static final boolean HEADLESS = "1".equals(System.getenv("TERMUX_X11_HEADLESS"));
     static final Handler handler;
     public static Context ctx;
     private final Intent intent = createIntent();
@@ -73,6 +81,8 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
     private void sendBroadcast() {
         // Called from native (the X server thread) on every knock on the port; coalesce
         // bursts into a single broadcast fired 250ms later.
+        if (HEADLESS)
+            return;
         synchronized (this) {
             if (broadcastPending)
                 return;
@@ -85,6 +95,8 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
     }
 
     static void sendBroadcast(Intent intent) {
+        if (HEADLESS && ACTION_START.equals(intent.getAction()))
+            return;
         try {
             ctx.sendBroadcast(intent);
         } catch (Exception e) {
@@ -134,6 +146,9 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
     // In some cases Android Activity part can not connect opened port.
     // In this case opened port works like a lock file.
     private void sendBroadcastDelayed() {
+        // Headless: no announcement, and no timer left polling for a connection that never comes.
+        if (HEADLESS)
+            return;
         if (!connected())
             sendBroadcast(intent);
 
@@ -188,18 +203,27 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
     private static void initEntryPoint() {
         ctx = createContext();
 
-        String path = "lib/" + Build.SUPPORTED_ABIS[0] + "/libXlorie.so";
         ClassLoader loader = CmdEntryPoint.class.getClassLoader();
-        URL res = loader != null ? loader.getResource(path) : null;
-        String libPath = res != null ? res.getFile().replace("file:", "") : null;
-        if (libPath != null) {
-            try {
-                System.load(libPath);
-            } catch (Exception e) {
-                Log.e("CmdEntryPoint", "Failed to dlopen " + libPath, e);
-                System.err.println("Failed to load native library. Did you install the right apk? Try the universal one.");
-                System.exit(134);
-            }
+        // The process's own bitness picks the folder: a 32-bit app on a 64-bit device carries
+        // only lib/x86 or lib/armeabi-v7a, while SUPPORTED_ABIS[0] names the 64-bit one.
+        String abi = LibAbiChoice.choose(android.os.Process.is64Bit(),
+            Build.SUPPORTED_64_BIT_ABIS, Build.SUPPORTED_32_BIT_ABIS, Build.SUPPORTED_ABIS,
+            a -> loader != null && loader.getResource("lib/" + a + "/libXlorie.so") != null);
+        if (abi == null) {
+            Log.e("CmdEntryPoint", "No libXlorie.so for " + Arrays.toString(Build.SUPPORTED_ABIS));
+            System.err.println("Failed to load native library: no libXlorie.so for ABIs "
+                + Arrays.toString(Build.SUPPORTED_ABIS) + ". Did you install the right apk? Try the universal one.");
+            System.exit(134);
+            return;
+        }
+        URL res = loader.getResource("lib/" + abi + "/libXlorie.so");
+        String libPath = res.getFile().replace("file:", "");
+        try {
+            System.load(libPath);
+        } catch (Throwable e) {
+            Log.e("CmdEntryPoint", "Failed to dlopen " + libPath, e);
+            System.err.println("Failed to load native library. Did you install the right apk? Try the universal one.");
+            System.exit(134);
         }
     }
 }

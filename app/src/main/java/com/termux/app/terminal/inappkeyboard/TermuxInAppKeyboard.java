@@ -1,6 +1,8 @@
 package com.termux.app.terminal.inappkeyboard;
 
 import android.app.Activity;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Configuration;
@@ -10,14 +12,18 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Trace;
 import android.view.View;
-import android.view.WindowManager;
+import android.view.ViewTreeObserver;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.chrome.KeyboardLog;
+import com.termux.app.chrome.MotionLog;
 import com.termux.app.notice.AppNotice;
 import com.termux.app.place.PlaceLayout;
+import com.termux.app.terminal.DeckLook;
+import com.termux.app.terminal.TerminalClipboard;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.shared.view.KeyboardUtils;
@@ -25,6 +31,7 @@ import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,13 +49,15 @@ import juloo.keyboard2.LayoutModifier;
 /** Activity-scoped controller for the embedded terminal keyboard. */
 public final class TermuxInAppKeyboard {
 
-    private static final String STATE_VISIBLE =
-        "com.termux.app.terminal.inappkeyboard.VISIBLE";
+    private static final String STATE_OWNER = "in_app_keyboard_owner";
+    private static final String STATE_AWAY = "in_app_keyboard_away";
     private static final String STATE_SELECTED_LAYOUT =
         "com.termux.app.terminal.inappkeyboard.SELECTED_LAYOUT";
     static final String LAYOUT_MAIN = LauncherKeyboardLayouts.LAYOUT_MAIN;
     static final String LAYOUT_NUMERIC = "numeric";
     static final String LAYOUT_GREEK_MATH = "greekmath";
+    static final String LAYOUT_FULL = "full_qwerty";
+    static final String LAYOUT_SYMBOLS = "symbols";
 
     public enum ShowReason {
         FIRST_ENABLE,
@@ -58,7 +67,24 @@ public final class TermuxInAppKeyboard {
         /** A person asked, through {@code keyboard.show} on a key, a chord or the palette. */
         TOOL,
         /** Something on screen took text focus and the keyboard was opened for it. */
-        FOCUS
+        FOCUS,
+        /**
+         * A field that needs typing opened (a rename, the find strip, a sheet's field, a Home
+         * float): the person asked for the field, not for this keyboard, so a hardware keyboard
+         * serves it just as well and the setting keeps this one down.
+         */
+        TEXT_ENTRY,
+        /**
+         * The app drawer's search raised it. Nobody pinned it and it is not the Display frame's:
+         * the drawer takes it down again on close. A person's ask, so the hardware setting does not
+         * hold it back (the drawer's own route already stands aside for a physical keyboard).
+         */
+        DRAWER_SEARCH,
+        /**
+         * A keyboard you left up comes back with its place: a Workspace in front of Home again,
+         * the drawer closing after its list scrolled it away ({@link KeyboardOwner.Away}).
+         */
+        RETURN
     }
 
     public enum HideReason {
@@ -73,7 +99,11 @@ public final class TermuxInAppKeyboard {
         /** Text focus went away, so what a focus signal opened is closed again. */
         FOCUS,
         /** A hardware keyboard was attached and the setting asks the on-screen one to step aside. */
-        HARDWARE_KEYBOARD
+        HARDWARE_KEYBOARD,
+        /** The app drawer closed and puts down the keyboard its search raised. */
+        DRAWER_SEARCH,
+        /** A place put the keyboard away for now (Home, the drawer's list): its owner stays. */
+        PARKED
     }
 
     public enum ToggleReason {
@@ -91,10 +121,56 @@ public final class TermuxInAppKeyboard {
     }
 
     private InAppKeyboardHost mHost;
+
+    /**
+     * Runs a show or hide as the keyboard's one move (#490): asked before a show or hide whose
+     * {@link KeyboardMoveRoute} way is a move; answering true takes it, and the mover calls
+     * {@link #show}/{@link #hide} again with the same reason when the move lands (it answers
+     * false then). Null: every show and hide happens at once.
+     */
+    public interface Mover {
+        boolean move(boolean show, @NonNull Enum<?> reason);
+
+        /**
+         * Whether a move is running: the keyboard is still visible while it closes, so a show then
+         * has to reach the mover to turn it round, and a hide during an opening move likewise.
+         */
+        default boolean moving() {
+            return false;
+        }
+
+        /** Which way the running move heads: true up, false down. Read only while {@link #moving()}. */
+        default boolean opening() {
+            return false;
+        }
+
+        /**
+         * Whether a person's hand holds the move: the handle's drag, from the finger's claim until
+         * its settle lands. A show or hide asked meanwhile is refused (the owner records nothing),
+         * and the landing, the person's own show or hide, decides.
+         */
+        default boolean held() {
+            return false;
+        }
+    }
+
+    @Nullable private Mover mMover;
+
+    public void setMover(@Nullable Mover mover) {
+        mMover = mover;
+    }
     private TermuxAppSharedPreferences mPreferences;
     private final ExecutorService mLayoutExecutor;
     private final TapCorrectionController mTapCorrection;
     private TermuxInAppKeyboardLayoutLoader mLayoutLoader;
+    /**
+     * One loader per non-main text layout the keyboard has reached, keyed by id: the file in
+     * {@code ~/.termux/keyboard/layouts/} over the bundled layout it edits, or a user's own.
+     * Created on first use, so a layout never swapped to costs nothing.
+     */
+    private final Map<String, TermuxInAppKeyboardLayoutLoader> mFileLayoutLoaders = new HashMap<>();
+    /** Tests' error sink for layout files; null shows the user-facing notice. */
+    @Nullable private final TermuxInAppKeyboardLayoutLoader.ErrorReporter mLayoutErrorReporter;
 
     private TerminalKeyEventHandler mKeyEventHandler;
     private Keyboard2View mKeyboardView;
@@ -103,8 +179,12 @@ public final class TermuxInAppKeyboard {
     private KeyboardData mMainKeyboardData;
     private KeyboardData mNumericKeyboardData;
     private KeyboardData mGreekMathKeyboardData;
+    private KeyboardData mFullKeyboardData;
+    private KeyboardData mSymbolsKeyboardData;
     /** Parsed bundled text layouts, keyed by catalogue id. Dropped whenever extra keys move. */
     private final Map<String, KeyboardData> mTextLayoutCache = new HashMap<>();
+    /** {@link #trmxLayoutStamp} when the layouts were last built. */
+    private String mTrmxLayoutStamp = "";
     /** One-entry memo of the parted layout: what it was parted from, by how much, and the result. */
     @Nullable private KeyboardData mPartedSource;
     @Nullable private KeyboardData mPartedResult;
@@ -121,19 +201,45 @@ public final class TermuxInAppKeyboard {
 
     /** Whether a hardware keyboard is attached; read fresh each time, injectable for tests. */
     private BooleanSupplier mHardwareKeyboardConnected;
-    /** The keyboard is down only because the hardware keyboard setting kept an automatic show out. */
-    private boolean mHiddenForHardwareKeyboard;
     private boolean mEnabled;
     private boolean mVisible;
     private boolean mDestroyed;
     private boolean mHeightAdjusting;
     private boolean mExternalTextInputActive;
+    /** Between onStop and onResume: the clipboard is not watched, whatever shows the keys. */
+    private boolean mStopped;
+    /** The clipboard watched while the keys are up, so paste can show a picture is waiting. */
+    @Nullable private ClipboardManager mWatchedClipboard;
+    /** Where the focus listener went; the clipboard can only be read while the window has focus. */
+    @Nullable private ViewTreeObserver mWatchedFocusObserver;
+    /** The last answer of {@link #clipboardHoldsPicture}. */
+    private boolean mClipboardHoldsPicture;
+    /** When the clip was set, wall clock, as last read; 0 for none or an unreadable clipboard. */
+    private long mClipMillis;
+    /** The newest screenshot while the keys are up and may read it; null otherwise. */
+    @Nullable private RecentScreenshot.Shot mScreenshot;
+    /** The screenshot a paste already took, so the key goes back to the clipboard; memory only. */
+    private long mConsumedScreenshotId = PasteOffer.NONE_CONSUMED;
+    /** What the paste key puts in now, handed to every keyboard view made. */
+    @NonNull private PasteOffer mPasteOffer = PasteOffer.CLIPBOARD;
+    private final RecentScreenshot mScreenshots;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    /** Puts the key back to the clipboard once the offered screenshot stops being fresh. */
+    private final Runnable mPasteOfferExpiry = this::updatePasteOffer;
+    private final ClipboardManager.OnPrimaryClipChangedListener mClipChangedListener =
+        this::readClipboardPicture;
+    private final ViewTreeObserver.OnWindowFocusChangeListener mWindowFocusListener = hasFocus -> {
+        if (hasFocus)
+            readClipboardPicture();
+    };
     /** The place on screen carries its own text fields, so it holds the system IME while down. */
     private boolean mPlaceOwnsSystemIme;
     /** Whether that place keeps the IME even with this keyboard on screen for something else. */
     private boolean mPlaceKeepsSystemImeWhileVisible;
     /** Whether the place actually has it right now — what was last applied to the window. */
     private boolean mPlaceHoldsSystemIme;
+    /** Up for the wall's travel, not yet landed: the IME stays where it was till the landing. */
+    private boolean mShownForTravel;
     private float mHeightScale = 1f;
     /**
      * The extra row-height multiplier a floating keyboard carries, from the card's grip and the
@@ -189,6 +295,7 @@ public final class TermuxInAppKeyboard {
         mHost = Objects.requireNonNull(host, "host");
         mPreferences = Objects.requireNonNull(preferences, "preferences");
         mLayoutExecutor = Objects.requireNonNull(layoutExecutor, "layoutExecutor");
+        mLayoutErrorReporter = errorReporter;
 
         Context context = requireContainer().getContext();
         mHardwareKeyboardConnected = () -> KeyboardUtils.isHardKeyboardConnected(context);
@@ -196,7 +303,12 @@ public final class TermuxInAppKeyboard {
             TapCorrectionController.modelFile(context), mLayoutExecutor,
             new Handler(Looper.getMainLooper()));
         mTapCorrection.setEnabled(mPreferences.isInAppKeyboardTapCorrectionEnabled());
+        mScreenshots = new RecentScreenshot(context, mLayoutExecutor, mMainHandler, shot -> {
+            mScreenshot = shot;
+            updatePasteOffer();
+        });
         mExtraKeysStoredValue = mPreferences.getInAppKeyboardExtraKeys();
+        mTrmxLayoutStamp = trmxLayoutStamp(context);
         mLayoutOptions = buildLayoutOptions(mExtraKeysStoredValue);
         if (layoutFile == null) {
             mLayoutLoader = new TermuxInAppKeyboardLayoutLoader(
@@ -209,8 +321,7 @@ public final class TermuxInAppKeyboard {
     }
 
     private static LayoutModifier.LayoutOptions buildLayoutOptions(String extraKeysStoredValue) {
-        return new LayoutModifier.LayoutOptions(true, false, true,
-            InAppKeyboardExtraKeys.resolve(extraKeysStoredValue));
+        return InAppKeyboardLayoutSource.textLayoutOptions(extraKeysStoredValue);
     }
 
     public boolean isEnabled() {
@@ -222,37 +333,68 @@ public final class TermuxInAppKeyboard {
         mHardwareKeyboardConnected = Objects.requireNonNull(detector, "detector");
     }
 
+    /**
+     * Whether this keyboard is standing aside for a physical one right now: the setting asks it to
+     * stay away while one is attached, and one is. A person asking for it still raises it.
+     */
+    public boolean yieldsToHardwareKeyboard() {
+        return mEnabled && shouldHideForHardwareKeyboard();
+    }
+
     /** Whether the setting asks this keyboard to stay away while a hardware keyboard is attached. */
     private boolean shouldHideForHardwareKeyboard() {
         return mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware()
             && mHardwareKeyboardConnected.getAsBoolean();
     }
 
-    /** Taps, focus and first enable are the app's doing; the rest are a person asking. */
+    /**
+     * Taps, focus, first enable and a field opening are the app's doing; the rest are a person
+     * asking for the keyboard itself.
+     */
     private static boolean isAutomaticShow(@Nullable ShowReason reason) {
         return reason == ShowReason.FIRST_ENABLE || reason == ShowReason.TERMINAL_TAP
-            || reason == ShowReason.FOCUS;
+            || reason == ShowReason.FOCUS || reason == ShowReason.TEXT_ENTRY
+            || reason == ShowReason.RETURN;
     }
 
     /** Puts down a keyboard that an automatic show raised once the setting and hardware say so. */
     private void hideForHardwareKeyboardIfNeeded() {
         if (!mVisible || !shouldHideForHardwareKeyboard() || !isAutomaticShow(mLastShowReason))
             return;
+        // A park (KeyboardOwner.Away.HARDWARE): back as its raiser's when the keyboard goes.
         hide(HideReason.HARDWARE_KEYBOARD);
-        if (!mVisible)
-            mHiddenForHardwareKeyboard = true;
     }
 
-    /** Brings back what the hardware keyboard put down, once it or the setting is gone. */
+    /** Brings back what the hardware keyboard parked, once it or the setting is gone. */
     private void restoreAfterHardwareKeyboardIfNeeded() {
-        if (!mHiddenForHardwareKeyboard || shouldHideForHardwareKeyboard())
+        if (mOwner.away() != KeyboardOwner.Away.HARDWARE || shouldHideForHardwareKeyboard())
             return;
-        mHiddenForHardwareKeyboard = false;
-        show(ShowReason.FIRST_ENABLE);
+        // At once, as the first enable: nothing to watch, the keyboard was never on screen here.
+        if (mOwner.on(KeyboardOwner.Event.HARDWARE_KEYBOARD_GONE) == KeyboardOwner.Do.SHOW)
+            show(ShowReason.FIRST_ENABLE, null);
+        rememberOwner();
     }
 
     public boolean isVisible() {
         return mEnabled && mVisible && !mExternalTextInputActive;
+    }
+
+    /**
+     * Where the keyboard is going: up while a move opens it, down while one closes it, else
+     * {@link #isVisible()}. A show-or-hide choice reads this, so an ask during a move turns it round.
+     */
+    public boolean isHeadingUp() {
+        if (mMover != null && mMover.moving()) return mEnabled && mMover.opening();
+        return isVisible();
+    }
+
+    /**
+     * Whether a move is taking it down on its own: closing, with no hand on it. A held drag is
+     * never going down here, whichever way the finger moves, until its settle lands.
+     */
+    public boolean isGoingDown() {
+        return isVisible() && mMover != null && mMover.moving() && !mMover.held()
+            && !mMover.opening();
     }
 
     public boolean isSystemImeSuppressed() {
@@ -266,29 +408,37 @@ public final class TermuxInAppKeyboard {
         mHeightScale = mPreferences.getInAppKeyboardHeightScale();
         mFloatingHeightScale = mPreferences.getInAppKeyboardFloatingHeightScale();
         mKeyMarginScale = mPreferences.getInAppKeyboardKeyMarginScale();
-        mKeyCornerRadiusDp = mPreferences.getInAppKeyboardKeyCornerRadiusDp();
+        mKeyCornerRadiusDp = storedKeyCornerRadiusDp();
         mKeyOpacity = mPreferences.getInAppKeyboardKeyOpacity();
         reloadLayoutRing(false);
         mSelectedLayoutId = mActiveTextLayoutId;
         if (state != null) {
-            mSelectedLayoutId = normalizeLayoutId(
+            String saved = normalizeLayoutId(
                 state.getString(STATE_SELECTED_LAYOUT, mActiveTextLayoutId));
-            if (mEnabled && state.containsKey(STATE_VISIBLE))
-                mVisible = state.getBoolean(STATE_VISIBLE);
-            else if (mEnabled)
-                mVisible = true;
+            // The modal pads are not ring entries; every text layout answers to the ring.
+            mSelectedLayoutId = LAYOUT_NUMERIC.equals(saved) || LAYOUT_GREEK_MATH.equals(saved)
+                ? saved
+                : InAppKeyboardLayoutSource.restoredTextLayoutId(mLayoutRing, saved,
+                    mActiveTextLayoutId);
+            if (mEnabled) {
+                // Who raised it, and where it is away, ride the instance state by name; only a
+                // keyboard you raised comes back (the store is for a restart of the process). No
+                // owner (mid-hide, an older bundle) is down.
+                mOwner.restoreState(
+                    enumNamed(KeyboardOwner.Raiser.values(), state.getString(STATE_OWNER), null),
+                    enumNamed(KeyboardOwner.Away.values(), state.getString(STATE_AWAY),
+                        KeyboardOwner.Away.NONE));
+            }
         } else if (mEnabled) {
-            mVisible = true;
+            // A cold start brings back what the last run left (the keyboard model: a restart
+            // remembers up or down); one that never wrote anything starts up, as it always did.
+            mOwner.restore(mOwnerStore == null ? null : mOwnerStore.read());
             mLastShowReason = ShowReason.FIRST_ENABLE;
         }
-        if (mEnabled && mVisible && shouldHideForHardwareKeyboard()) {
-            mVisible = false;
-            mHiddenForHardwareKeyboard = true;
-        }
-
-        // Switched off, the keyboard starts down whatever the last instance left it as.
-        if (mPreferences.isKeyboardTurnedOff())
-            mVisible = false;
+        // Switched off, the keyboard starts down whatever the last instance left it as; up with a
+        // hardware keyboard the setting yields to, it starts parked for it.
+        if (mEnabled)
+            mVisible = mOwner.started(mPreferences.isKeyboardTurnedOff(), shouldHideForHardwareKeyboard());
         if (mEnabled) {
             suppressSystemIme();
             if (mVisible)
@@ -296,6 +446,20 @@ public final class TermuxInAppKeyboard {
         } else {
             setContainerVisible(false);
         }
+        // Down, the keyboard is still laid out: put the container there now, not at the first hide.
+        if (mEnabled && !mVisible)
+            setContainerVisible(false);
+        if (mEnabled)
+            rememberOwner();
+    }
+
+    /** The constant of {@code all} called {@code name}, or {@code fallback} for none. */
+    @Nullable
+    private static <E extends Enum<E>> E enumNamed(@NonNull E[] all, @Nullable String name, @Nullable E fallback) {
+        if (name != null) {
+            for (E e : all) if (e.name().equals(name)) return e;
+        }
+        return fallback;
     }
 
     public void onStart() {
@@ -303,6 +467,7 @@ public final class TermuxInAppKeyboard {
     }
 
     public void onResume() {
+        mStopped = false;
         if (!mEnabled || mDestroyed)
             return;
         if (!mExternalTextInputActive)
@@ -316,6 +481,9 @@ public final class TermuxInAppKeyboard {
 
     /** Cancels gesture and macro state without changing activity-instance visibility. */
     public void onStop() {
+        mStopped = true;
+        unwatchClipboard();
+        unwatchScreenshots();
         resetInputPipeline();
         mTapCorrection.flush();
     }
@@ -325,6 +493,8 @@ public final class TermuxInAppKeyboard {
             return;
         mDestroyed = true;
         mLastHideReason = HideReason.DESTROYED;
+        unwatchClipboard();
+        unwatchScreenshots();
         resetInputPipeline();
         TerminalView terminalView = mHost == null ? null : mHost.getTerminalView();
         if (terminalView != null && mSystemImeFocusListener != null)
@@ -335,6 +505,9 @@ public final class TermuxInAppKeyboard {
             mHost.detachKeyboardView();
         if (mLayoutLoader != null)
             mLayoutLoader.close();
+        for (TermuxInAppKeyboardLayoutLoader loader : mFileLayoutLoaders.values())
+            loader.close();
+        mFileLayoutLoaders.clear();
         mTapCorrection.flush();
         mLayoutExecutor.shutdown();
         destroyKeyPopup();
@@ -343,6 +516,8 @@ public final class TermuxInAppKeyboard {
         mMainKeyboardData = null;
         mNumericKeyboardData = null;
         mGreekMathKeyboardData = null;
+        mFullKeyboardData = null;
+        mSymbolsKeyboardData = null;
         mTextLayoutCache.clear();
         mSystemImeFocusListener = null;
         mAttachedSession = null;
@@ -358,8 +533,21 @@ public final class TermuxInAppKeyboard {
     public void onSaveInstanceState(Bundle out) {
         if (out == null)
             return;
-        out.putBoolean(STATE_VISIBLE, mVisible);
+        // Up or down follows from these two (KeyboardOwner, invariant A).
+        if (mOwner.owner() != null) out.putString(STATE_OWNER, mOwner.owner().name());
+        out.putString(STATE_AWAY, mOwner.away().name());
         out.putString(STATE_SELECTED_LAYOUT, mSelectedLayoutId);
+    }
+
+    /**
+     * What the touch engine files a layout's taps under. Grids are named by key structure, not
+     * pixel size, so portrait and landscape would share one; thumbs land differently in each.
+     */
+    private String tapLayoutKey(String layoutId) {
+        View container = mHost.getKeyboardContainer();
+        boolean landscape = container != null && container.getResources().getConfiguration()
+            .orientation == Configuration.ORIENTATION_LANDSCAPE;
+        return landscape ? layoutId + "|landscape" : layoutId;
     }
 
     /** Rebuilds immutable density metrics while retaining the parsed layout. */
@@ -425,16 +613,14 @@ public final class TermuxInAppKeyboard {
             mHeightScale = mPreferences.getInAppKeyboardHeightScale();
             mFloatingHeightScale = mPreferences.getInAppKeyboardFloatingHeightScale();
             mKeyMarginScale = mPreferences.getInAppKeyboardKeyMarginScale();
-            mKeyCornerRadiusDp = mPreferences.getInAppKeyboardKeyCornerRadiusDp();
+            mKeyCornerRadiusDp = storedKeyCornerRadiusDp();
             mKeyOpacity = mPreferences.getInAppKeyboardKeyOpacity();
             mEnabled = true;
-            mVisible = !mPreferences.isKeyboardTurnedOff();
             mLastShowReason = ShowReason.FIRST_ENABLE;
-            mHiddenForHardwareKeyboard = false;
-            if (mVisible && shouldHideForHardwareKeyboard()) {
-                mVisible = false;
-                mHiddenForHardwareKeyboard = true;
-            }
+            // Disabling ended a keyboard up and kept a parked one: a park for Home or the drawer
+            // stays; otherwise it comes up, down if switched off or parked for a hardware keyboard.
+            mVisible = mOwner.enabledAgain(mPreferences.isKeyboardTurnedOff(),
+                shouldHideForHardwareKeyboard());
             // The ring may have been edited while the keyboard was off; render the layout it
             // ends on rather than the one this instance was created with.
             reloadLayoutRing(false);
@@ -444,6 +630,7 @@ public final class TermuxInAppKeyboard {
                 showInternal();
             else
                 setContainerVisible(false);
+            rememberOwner();
         } else if (enabled) {
             hideForHardwareKeyboardIfNeeded();
             restoreAfterHardwareKeyboardIfNeeded();
@@ -453,7 +640,11 @@ public final class TermuxInAppKeyboard {
             if (mKeyPopup != null)
                 mKeyPopup.setEnabled(mPreferences.isInAppKeyboardKeyPopupEnabled());
             String extraKeys = mPreferences.getInAppKeyboardExtraKeys();
-            if (!Objects.equals(mExtraKeysStoredValue, extraKeys)) {
+            // Trmx's layout choice re-reads the launcher layout like extra keys do.
+            String trmxLayout = trmxLayoutStamp(requireContainer().getContext());
+            boolean trmxLayoutChanged = !Objects.equals(mTrmxLayoutStamp, trmxLayout);
+            mTrmxLayoutStamp = trmxLayout;
+            if (trmxLayoutChanged || !Objects.equals(mExtraKeysStoredValue, extraKeys)) {
                 mExtraKeysStoredValue = extraKeys;
                 onExtraKeysChanged();
             }
@@ -463,7 +654,7 @@ public final class TermuxInAppKeyboard {
             if (!mHeightAdjusting) {
                 applyHeightScale(mPreferences.getInAppKeyboardHeightScale());
                 applyKeyMarginScale(mPreferences.getInAppKeyboardKeyMarginScale());
-                applyKeyCornerRadiusDp(mPreferences.getInAppKeyboardKeyCornerRadiusDp());
+                applyKeyCornerRadiusDp(storedKeyCornerRadiusDp());
                 applyKeyOpacity(mPreferences.getInAppKeyboardKeyOpacity());
                 // The gap slider is global and lands on the next resume, like the rows above.
                 if (mForm == PlaceLayout.KeyboardForm.SPLIT)
@@ -473,32 +664,263 @@ public final class TermuxInAppKeyboard {
         recheckLayout();
     }
 
+    /** Who raised the keyboard, and so who lowers it (the keyboard model, 2026-12-03). */
+    @NonNull private final KeyboardOwner mOwner = new KeyboardOwner();
+    /** Where who raised it is kept across a restart; null keeps it in this instance only. */
+    @Nullable private KeyboardOwner.Store mOwnerStore;
+    /** What {@link #mOwnerStore} was last given, so an unchanged state writes nothing. */
+    @Nullable private KeyboardOwner.Memory mOwnerWritten;
+
+    /** Where who raised the keyboard is kept across a restart; set before {@link #onCreate}. */
+    public void setOwnerStore(@Nullable KeyboardOwner.Store store) {
+        mOwnerStore = store;
+        mOwnerWritten = store == null ? null : store.read();
+    }
+
+    /** Who raised the keyboard now up (or away for now). */
+    @NonNull
+    public KeyboardOwner owner() {
+        return mOwner;
+    }
+
+    /**
+     * {@code event} happened: the owner answers ({@link KeyboardOwner#on}) and the keyboard goes up
+     * or down as it says, as the one move ({@code showReason}, {@code hideReason}); the show or
+     * hide confirms what actually happened. Returns the answer.
+     */
+    @NonNull
+    public KeyboardOwner.Do onOwnerEvent(@NonNull KeyboardOwner.Event event,
+                                         @NonNull ShowReason showReason, @NonNull HideReason hideReason) {
+        if (mDestroyed) return KeyboardOwner.Do.NOTHING;
+        if (!mEnabled) {
+            // Disabled, the keyboard is down and stays down, but the owner follows the places:
+            // a park whose place came back is forgotten, so switching it on there brings it up.
+            mOwner.onWhileDisabled(event);
+            rememberOwner();
+            return KeyboardOwner.Do.NOTHING;
+        }
+        KeyboardOwner.Do answer = mOwner.on(event);
+        if (answer == KeyboardOwner.Do.NOTHING && event == KeyboardOwner.Event.DRAWER_SCROLLED
+                && isShownForTravel()) {
+            // Up only as a travel's preview (the owner has it down): the list scrolling drops the
+            // preview. Its hide confirms to an owner that has nothing to change.
+            mParkingTo = KeyboardOwner.Away.NONE;
+            hide(HideReason.PARKED);
+        } else if (answer == KeyboardOwner.Do.SHOW) {
+            show(showReason, KeyboardOwner.raiserOf(event));
+        } else if (answer == KeyboardOwner.Do.HIDE) {
+            KeyboardOwner.Away place = KeyboardOwner.parksAt(event);
+            if (place != KeyboardOwner.Away.NONE) {
+                mParkingTo = place;
+                hide(HideReason.PARKED);
+            } else {
+                hide(hideReason);
+            }
+        }
+        rememberOwner();
+        return answer;
+    }
+
+    /** Where a raise belongs ({@link KeyboardOwner.PlaceSource}); set before the first show. */
+    public void setPlaceSource(@NonNull KeyboardOwner.PlaceSource places) {
+        mOwner.setPlaceSource(places);
+    }
+
+    /** The wall came to rest on {@code place} ({@link KeyboardOwner#onWallSettled}). */
+    public void onWallSettled(@NonNull Object place) {
+        if (!mDestroyed) mOwner.onWallSettled(place);
+    }
+
+    /**
+     * The wall committed to {@code arrived} from {@code left} ({@link KeyboardOwner#onPageCommitted}).
+     * Returns true when the keyboard is the arriving page's raiser's and stays up whatever the
+     * place's rest says; otherwise the rest puts it where it wants, which ends a raiser of the page
+     * left that it does not want up.
+     */
+    public boolean onWallPageCommitted(@NonNull Object left, @NonNull Object arrived,
+                                       boolean arrivingWantsKeyboard) {
+        if (mDestroyed) return false;
+        KeyboardOwner.PageChange change = mOwner.onPageCommitted(left, arrived, arrivingWantsKeyboard);
+        if (change == KeyboardOwner.PageChange.HANDOVER) rememberOwner();
+        return change == KeyboardOwner.PageChange.ARRIVING;
+    }
+
+    /**
+     * Where a {@link HideReason#PARKED} hide parks the keyboard: the place whose event last asked
+     * for one. A move's landing repeats that hide later, by when the owner has it parked already.
+     */
+    @NonNull private KeyboardOwner.Away mParkingTo = KeyboardOwner.Away.NONE;
+
+    /** Writes what a restart brings back, when it changed. */
+    private void rememberOwner() {
+        KeyboardOwner.Store store = mOwnerStore;
+        if (store == null || mDestroyed) return;
+        KeyboardOwner.Memory memory = mOwner.memory();
+        if (memory == mOwnerWritten) return;
+        mOwnerWritten = memory;
+        store.write(memory);
+    }
+
+    /** The owner's state for a {@link KeyboardLog} line. */
+    @NonNull
+    private String ownerFields() {
+        return "owner=" + mOwner.owner() + " away=" + mOwner.away() + " up=" + mOwner.up() + " shown=" + mVisible;
+    }
+
+    /** Tells the owner how a show naming {@code raiser} for {@code reason} came out. */
+    private void confirmShow(@Nullable KeyboardOwner.Raiser raiser, @Nullable ShowReason reason,
+                             @NonNull KeyboardOwner.Outcome outcome) {
+        confirmShow(raiser, reason, claimsFor(raiser, reason), outcome);
+    }
+
+    /** As above with the claim already decided; {@code reason} is only for the log's line. */
+    private void confirmShow(@Nullable KeyboardOwner.Raiser raiser, @Nullable ShowReason reason, boolean claims,
+                             @NonNull KeyboardOwner.Outcome outcome) {
+        mOwner.showDone(raiser, claims, outcome);
+        if (MotionLog.enabled) {
+            KeyboardLog.log("show", "reason=" + reason + " raiser=" + raiser + " claims=" + claims
+                + " out=" + outcome + " " + ownerFields());
+        }
+        rememberOwner();
+    }
+
+    /** Whether a show naming {@code raiser} for {@code reason} is you claiming a keyboard already up. */
+    private static boolean claimsFor(@Nullable KeyboardOwner.Raiser raiser, @Nullable ShowReason reason) {
+        return raiser == KeyboardOwner.Raiser.USER && reason != null && KeyboardOwner.claims(reason);
+    }
+
+    /*
+     * The show the mover took and has not landed yet (its reason, raiser and claim). The move's
+     * landing (show again with the same reason, later or inside Mover#move) names this show's
+     * raiser, not its own reason's: a field's keyboard is the field's from its ask to its landing
+     * (the pre-roll between is a preview the owner never hears of). Cleared by the landing and by
+     * any hide.
+     */
+    private boolean mMoveShowPending;
+    @Nullable private ShowReason mMoveShowReason;
+    @Nullable private KeyboardOwner.Raiser mMoveShowRaiser;
+    private boolean mMoveShowClaims;
+
+    private void forgetMoveShow() {
+        mMoveShowPending = false;
+        mMoveShowReason = null;
+        mMoveShowRaiser = null;
+        mMoveShowClaims = false;
+    }
+
+    /** Tells the owner how a hide for {@code reason} came out. */
+    private void confirmHide(@NonNull HideReason reason, @NonNull KeyboardOwner.Outcome outcome) {
+        KeyboardOwner.Away parkTo = reason == HideReason.PARKED ? mParkingTo
+            : reason == HideReason.HARDWARE_KEYBOARD ? KeyboardOwner.Away.HARDWARE
+            : KeyboardOwner.Away.NONE;
+        mOwner.hideDone(reason, parkTo, outcome);
+        if (MotionLog.enabled) {
+            KeyboardLog.log("hide", "reason=" + reason + " park=" + parkTo + " out=" + outcome + " " + ownerFields());
+        }
+        rememberOwner();
+    }
+
     public void show(ShowReason reason) {
+        show(reason, reason == null ? null : KeyboardOwner.raiserFor(reason));
+    }
+
+    /** {@link #show}, naming {@code raiser} to the owner (null: a parked keyboard's own return). */
+    private void show(ShowReason reason, @Nullable KeyboardOwner.Raiser raiser) {
         if (!mEnabled || mDestroyed)
             return;
+        Objects.requireNonNull(reason, "reason");
         // Switched off, nothing raises it — not a tap, not a focus signal, not a key that meant
         // to. Whoever turns it back on goes through setTurnedOff first. The height editor is the
-        // one exception: it has to show the rows it is resizing.
-        if (mPreferences.isKeyboardTurnedOff() && reason != ShowReason.HEIGHT_ADJUSTMENT)
+        // one exception: it has to show the rows it is resizing. Under a hand on the handle,
+        // nothing either (not even a hardware park): the drag's landing decides.
+        if ((mPreferences.isKeyboardTurnedOff() || isHeldByHand(false))
+                && reason != ShowReason.HEIGHT_ADJUSTMENT) {
+            confirmShow(raiser, reason, KeyboardOwner.Outcome.REFUSED);
             return;
-        if (!gateForHardwareKeyboard(reason))
+        }
+        if (!mayShowBesideHardwareKeyboard(reason)) {
+            confirmShow(raiser, reason, KeyboardOwner.Outcome.REFUSED_FOR_HARDWARE);
             return;
+        }
+        boolean claims = claimsFor(raiser, reason);
+        if (mMover != null && (!isVisible() || mMover.moving())) {
+            // Recorded before the mover runs: a landing inside move() reads it.
+            boolean wasPending = mMoveShowPending;
+            ShowReason wasReason = mMoveShowReason;
+            KeyboardOwner.Raiser wasRaiser = mMoveShowRaiser;
+            boolean wasClaims = mMoveShowClaims;
+            mMoveShowPending = true;
+            mMoveShowReason = reason;
+            mMoveShowRaiser = raiser;
+            mMoveShowClaims = claims;
+            if (mMover.move(true, reason)) {
+                confirmShow(raiser, reason, claims, KeyboardOwner.Outcome.DEFERRED);
+                return;
+            }
+            // Not taken: this is at once, or the landing of the show recorded before it.
+            if (mMoveShowPending && mMoveShowReason == reason && mMoveShowRaiser == raiser
+                    && mMoveShowClaims == claims) {
+                mMoveShowPending = wasPending;
+                mMoveShowReason = wasReason;
+                mMoveShowRaiser = wasRaiser;
+                mMoveShowClaims = wasClaims;
+            }
+        }
+        if (mMoveShowPending && mMoveShowReason == reason) {
+            // The landing: the show the mover took names who raised it.
+            raiser = mMoveShowRaiser;
+            claims = mMoveShowClaims;
+            forgetMoveShow();
+        }
         Trace.beginSection("Keyboard.show");
         try {
             boolean wasVisible = mVisible;
-            mLastShowReason = Objects.requireNonNull(reason, "reason");
+            View container = mHost == null ? null : mHost.getKeyboardContainer();
+            boolean repeatsTravelShow = showRepeatsTravelShow(wasVisible, mShownForTravel,
+                container != null && container.getVisibility() == View.VISIBLE,
+                mExternalTextInputActive);
+            mLastShowReason = reason;
             mVisible = true;
+            mShownForTravel = false;
             // Shown, this keyboard is the one typing: the place gives the IME back — unless the
             // place keeps it while this keyboard is up, in which case the suppression below is a
             // no-op.
             if (!(mPlaceOwnsSystemIme && mPlaceKeepsSystemImeWhileVisible))
                 mPlaceHoldsSystemIme = false;
             suppressSystemIme();
-            showInternal();
+            // The travel show already put the keys up, laid out and watched; the landing only
+            // takes over typing, so it does not run the show's view and geometry work again.
+            if (!repeatsTravelShow) showInternal();
+            // Confirmed before anyone hears of it, so a listener asking the owner reads it up.
+            confirmShow(raiser, reason, claims, KeyboardOwner.Outcome.APPLIED);
             if (!wasVisible && reason != ShowReason.FOCUS) notifyVisibilityChanged(true);
         } finally {
             Trace.endSection();
         }
+    }
+
+    /**
+     * Whether a person's hand holds the keyboard's move ({@link Mover#held}), so a show or hide
+     * asked now is refused, not deferred: the drag would throw it away, and its landing is the
+     * person's own show or hide. {@code exempt}: the height editor's show and the feature switched
+     * off go through whatever holds it.
+     */
+    private boolean isHeldByHand(boolean exempt) {
+        return !exempt && mMover != null && mMover.held();
+    }
+
+    /** Whether the keyboard is up only as a travel's preview, which the owner has not been told of. */
+    public boolean isShownForTravel() {
+        return mVisible && mShownForTravel;
+    }
+
+    /**
+     * Whether a {@link #show} only repeats the {@link #showForTravel} that raised the keyboard:
+     * it is up for travel, its container is on screen and no outside field has taken the keys.
+     */
+    static boolean showRepeatsTravelShow(boolean wasVisible, boolean shownForTravel,
+                                         boolean containerVisible, boolean externalTextInput) {
+        return wasVisible && shownForTravel && containerVisible && !externalTextInput;
     }
 
     /**
@@ -511,15 +933,19 @@ public final class TermuxInAppKeyboard {
     public void showForTravel(ShowReason reason) {
         if (!mEnabled || mDestroyed)
             return;
-        if (mPreferences.isKeyboardTurnedOff())
-            return;
-        if (!gateForHardwareKeyboard(reason))
+        Objects.requireNonNull(reason, "reason");
+        // A preview, not a destination: the owner is told nothing, so neither the instance state
+        // nor the restart store changes. What lands confirms it: the show the travel stood in for
+        // (the move's landing, the place's own show at the wall's settle), or the hide that takes
+        // a preview that came back away again.
+        if (mPreferences.isKeyboardTurnedOff() || !mayShowBesideHardwareKeyboard(reason))
             return;
         Trace.beginSection("Keyboard.showForTravel");
         try {
             boolean wasVisible = mVisible;
-            mLastShowReason = Objects.requireNonNull(reason, "reason");
+            mLastShowReason = reason;
             mVisible = true;
+            if (!wasVisible) mShownForTravel = true;
             showInternal();
             if (!wasVisible && reason != ShowReason.FOCUS) notifyVisibilityChanged(true);
         } finally {
@@ -529,32 +955,40 @@ public final class TermuxInAppKeyboard {
 
     /**
      * Whether a show may go ahead. With the hardware keyboard setting on and one attached, the
-     * automatic reasons are kept out and remembered; a person asking clears that and goes through.
+     * automatic reasons are kept out (the owner parks them for the hardware keyboard); a person
+     * asking goes through.
      */
-    private boolean gateForHardwareKeyboard(ShowReason reason) {
-        Objects.requireNonNull(reason, "reason");
-        if (!isAutomaticShow(reason)) {
-            mHiddenForHardwareKeyboard = false;
-            return true;
-        }
-        if (shouldHideForHardwareKeyboard()) {
-            if (!mVisible)
-                mHiddenForHardwareKeyboard = true;
-            return false;
-        }
-        return true;
+    private boolean mayShowBesideHardwareKeyboard(@NonNull ShowReason reason) {
+        return !isAutomaticShow(reason) || !shouldHideForHardwareKeyboard();
     }
 
     public void hide(HideReason reason) {
         if (!mEnabled || mDestroyed)
             return;
-        if (mHeightAdjusting && reason != HideReason.PREFERENCE_DISABLED)
+        Objects.requireNonNull(reason, "reason");
+        // The height editor holds the keyboard up; only the feature switched off takes it down.
+        if (mHeightAdjusting && reason != HideReason.PREFERENCE_DISABLED) {
+            confirmHide(reason, KeyboardOwner.Outcome.SKIPPED);
             return;
+        }
+        // Disabling or switching it off goes through a hand on the handle: a drag that then
+        // settles up has nothing left to land on (its show is refused while switched off).
+        if (isHeldByHand(reason == HideReason.PREFERENCE_DISABLED || mPreferences.isKeyboardTurnedOff())) {
+            confirmHide(reason, KeyboardOwner.Outcome.REFUSED);
+            return;
+        }
+        if (mMover != null && (isVisible() || mMover.moving()) && mMover.move(false, reason)) {
+            // A hide turns a pending show's move round: that show will not land.
+            forgetMoveShow();
+            confirmHide(reason, KeyboardOwner.Outcome.DEFERRED);
+            return;
+        }
         Trace.beginSection("Keyboard.hide");
         try {
             boolean wasVisible = mVisible;
-            mLastHideReason = Objects.requireNonNull(reason, "reason");
+            mLastHideReason = reason;
             mVisible = false;
+            mShownForTravel = false;
             resetInputPipeline();
             // The panel stands over the keys, so it goes down with them; the next show is the keys.
             mHost.hideClipboardPanel();
@@ -562,6 +996,9 @@ public final class TermuxInAppKeyboard {
             mHost.requestAccessoryGeometrySync();
             // Down on a place that has its own fields, the IME goes back to the place.
             syncPlaceSystemIme();
+            // Confirmed before anyone hears of it, so a listener asking the owner reads it down.
+            forgetMoveShow();
+            confirmHide(reason, KeyboardOwner.Outcome.APPLIED);
             if (wasVisible && reason != HideReason.FOCUS) notifyVisibilityChanged(false);
         } finally {
             Trace.endSection();
@@ -589,6 +1026,20 @@ public final class TermuxInAppKeyboard {
             show(ShowReason.KEYBOARD_ACTION);
     }
 
+    /**
+     * Switches the keyboard back on for {@code reason}'s show, which names who raised it: the
+     * drawer's search turning it on raises the search's keyboard, which goes with the search, not
+     * yours. {@link #setTurnedOff}(false) is the keyboard key's: yours.
+     */
+    public void turnOnFor(@NonNull ShowReason reason) {
+        if (mDestroyed)
+            return;
+        mPreferences.setKeyboardTurnedOff(false);
+        if (!mEnabled)
+            return;
+        show(reason);
+    }
+
     /** Watch every show and hide that is not a focus signal; pass null to stop. */
     public void setVisibilityListener(@Nullable VisibilityListener listener) {
         mVisibilityListener = listener;
@@ -603,7 +1054,8 @@ public final class TermuxInAppKeyboard {
         if (!mEnabled || mDestroyed)
             return;
         mLastToggleReason = Objects.requireNonNull(reason, "reason");
-        if (mVisible)
+        // During a move, the way it heads: a toggle within a close brings the keyboard back.
+        if (mMover != null && mMover.moving() ? mMover.opening() : mVisible)
             hide(HideReason.KEYBOARD_ACTION);
         else
             show(ShowReason.KEYBOARD_ACTION);
@@ -696,8 +1148,9 @@ public final class TermuxInAppKeyboard {
     }
 
     /**
-     * Key-cap opacity preview. Deliberately the cheapest editor control: it repaints only the
-     * keyboard view itself — no geometry sync, no accessory glass re-render.
+     * Key-cap opacity preview (Look › Custom's Keys). Deliberately cheap: it repaints only the
+     * keyboard view itself — no geometry sync, no accessory glass re-render — and re-chooses
+     * the legends on the caps as drawn, handing the view a palette only when one moved.
      */
     public void previewSurfaceEditorKeyOpacity(int opacityPercent) {
         if (!mEnabled || mDestroyed)
@@ -710,7 +1163,13 @@ public final class TermuxInAppKeyboard {
             return;
         mPreferences.setInAppKeyboardHeightScale(mHeightScale);
         mPreferences.setInAppKeyboardKeyMarginScale(mKeyMarginScale);
-        mPreferences.setInAppKeyboardKeyCornerRadiusDp(mKeyCornerRadiusDp);
+        // A radius moved here becomes the keys' own, as the Keyboard card's slider makes it; one
+        // left alone keeps following whatever the keys follow.
+        KeyCorners corners = mKeyCorners;
+        if (corners == null)
+            mPreferences.setInAppKeyboardKeyCornerRadiusDp(mKeyCornerRadiusDp);
+        else if (Float.compare(mKeyCornerRadiusDp, mPreAdjustKeyCornerRadiusDp) != 0)
+            corners.keep(mKeyCornerRadiusDp);
         finishHeightAdjustment();
     }
 
@@ -792,6 +1251,7 @@ public final class TermuxInAppKeyboard {
         applyKeyMarginScale(keyMarginScale, false);
     }
 
+
     private void applyKeyMarginScale(float keyMarginScale, boolean livePreview) {
         float clamped = TermuxAppSharedPreferences.clampInAppKeyboardKeyMarginScale(
             keyMarginScale);
@@ -808,8 +1268,18 @@ public final class TermuxInAppKeyboard {
         if (mKeyOpacity == clamped)
             return;
         mKeyOpacity = clamped;
-        if (mKeyboardView != null)
-            mKeyboardView.setKeyOpacity(mKeyOpacity < 0 ? -1f : mKeyOpacity / 100f);
+        if (mKeyboardView == null || mDestroyed)
+            return;
+        mKeyboardView.setKeyOpacity(mKeyOpacity < 0 ? -1f : mKeyOpacity / 100f);
+        // The legends are chosen on the caps as drawn at this opacity: repaint them only when
+        // that moved a colour the keyboard draws.
+        juloo.keyboard2.Theme.Palette next = createPalette();
+        if (mAppliedPalette != null && sameInks(mAppliedPalette, next))
+            return;
+        mKeyboardView.setPalette(next);
+        mAppliedPalette = next;
+        applyCustomColorScheme();
+        if (mKeyPopup != null) mKeyPopup.refresh();
     }
 
     /** Configured absolute key opacity, or the theme's current effective one when unset. */
@@ -822,19 +1292,31 @@ public final class TermuxInAppKeyboard {
     }
 
     /**
-     * What a letter key's label is drawn in and the cap it stands on, for the keyboard's legibility
-     * band: {@code {label, cap}}, the cap in its key colour at its live fill alpha (the user's key
-     * opacity, or the theme's own). Null while there is no keyboard view. The labels and caps are
-     * the theme's; the band measures them and veils the host, and never moves either.
+     * What a letter key's label is drawn in and the cap it stands on, then the same for a function
+     * key (Ctrl, Alt, Fn, the arrows), for the keyboard's legibility band:
+     * {@code {label, cap, functionLabel, functionCap}}, each cap in its key colour at its live
+     * fill alpha (the user's key opacity, or the theme's own; a function chip lets through as much
+     * more glass as the palette gives it). Null while there is no keyboard view. The band measures
+     * them and veils the host where no legend tone the palette can choose reads.
      */
     @Nullable
     public int[] letterKeyLegibilityInks() {
         if (mDestroyed || mKeyboardView == null)
             return null;
         juloo.keyboard2.Theme.Palette palette = createPalette();
-        int alpha = Math.round(255f * getEffectiveKeyOpacityPercent() / 100f);
-        int cap = (Math.max(0, Math.min(255, alpha)) << 24) | (palette.keyBackground & 0x00FFFFFF);
-        return new int[] {palette.labelColor | 0xFF000000, cap};
+        int alpha = Math.max(0, Math.min(255,
+            Math.round(255f * getEffectiveKeyOpacityPercent() / 100f)));
+        int cap = (alpha << 24) | (palette.keyBackground & 0x00FFFFFF);
+        // A host-set key opacity fills every cap alike; the theme's own scales each role's alpha.
+        int keyAlpha = android.graphics.Color.alpha(palette.keyBackground);
+        int functionAlpha = mKeyOpacity >= 0 || keyAlpha == 0 ? alpha : Math.max(0, Math.min(255,
+            Math.round(alpha * android.graphics.Color.alpha(palette.functionKeyBackground)
+                / (float) keyAlpha)));
+        int functionCap = (functionAlpha << 24) | (palette.functionKeyBackground & 0x00FFFFFF);
+        // The function legends are drawn secondary (Ctrl, Alt, Fn, Shift, the arrows, 123+), the
+        // tone moved toward mid grey, so the veil is bought for that rendition.
+        return new int[] {palette.labelColor | 0xFF000000, cap,
+            InAppKeyboardPaletteFactory.secondaryOf(palette.functionLabelColor), functionCap};
     }
 
     private void applyKeyCornerRadiusDp(float radiusDp) {
@@ -923,6 +1405,20 @@ public final class TermuxInAppKeyboard {
         selectLayout(LAYOUT_GREEK_MATH);
     }
 
+    public void requestFullLayout() {
+        selectLayout(LAYOUT_FULL);
+    }
+
+    public void requestSymbolsLayout() {
+        selectLayout(LAYOUT_SYMBOLS);
+    }
+
+    /** The numeric, Greek/math, full QWERTY and symbols pads: reached by their own keys, never in the ring. */
+    static boolean isPad(@Nullable String layoutId) {
+        return LAYOUT_NUMERIC.equals(layoutId) || LAYOUT_GREEK_MATH.equals(layoutId)
+            || LAYOUT_FULL.equals(layoutId) || LAYOUT_SYMBOLS.equals(layoutId);
+    }
+
     /**
      * The next text layout in the user's ring. Upstream's {@code switch_forward} key means this,
      * and so does the {@code keyboard.cycle_layout} action.
@@ -959,7 +1455,7 @@ public final class TermuxInAppKeyboard {
         if (!mEnabled || mDestroyed)
             return false;
         if (mLayoutRing.size() < 2) {
-            AppNotice.show(requireContainer().getContext(),
+            AppNotice.show(requireContainer().getContext(), R.drawable.ic_rl_keyboard,
                 requireContainer().getContext().getString(R.string.keyboard_layout_ring_single),
                 false);
             return false;
@@ -989,7 +1485,7 @@ public final class TermuxInAppKeyboard {
         mPreferences.setInAppKeyboardActiveLayout(layoutId);
         selectLayout(layoutId);
         if (announce && moved) {
-            AppNotice.show(requireContainer().getContext(),
+            AppNotice.show(requireContainer().getContext(), R.drawable.ic_rl_keyboard,
                 LauncherKeyboardLayouts.labelFor(
                     requireContainer().getResources(), layoutId), false);
         }
@@ -1009,6 +1505,14 @@ public final class TermuxInAppKeyboard {
     }
 
     /**
+     * Input reached the terminal from somewhere other than a tap on these keys — a hardware key,
+     * a paste from outside the keyboard — so the touch engine reads no take-back across it.
+     */
+    public void onOtherInput() {
+        mTapCorrection.interrupt();
+    }
+
+    /**
      * Paste where the keyboard's own paste key pastes.
      *
      * <p>The extra-keys row carries the same key for when the keyboard is down, and it used to
@@ -1020,6 +1524,7 @@ public final class TermuxInAppKeyboard {
      * @return false when there is no keyboard to route through and the caller should paste itself
      */
     public boolean pasteThroughKeyboard() {
+        onOtherInput();
         KeyValue paste = KeyValue.getKeyByName("paste");
         if (paste == null)
             return false;
@@ -1168,12 +1673,47 @@ public final class TermuxInAppKeyboard {
      * visibility. Cheap to call on every pass: it acts only when the answer changes.
      */
     private void syncPlaceSystemIme() {
-        boolean holds = mPlaceOwnsSystemIme && !mExternalTextInputActive
-            && (mPlaceKeepsSystemImeWhileVisible || !mVisible);
+        boolean holds = placeHoldsSystemIme(mPlaceHoldsSystemIme, mShownForTravel,
+            mPlaceOwnsSystemIme, mExternalTextInputActive, mPlaceKeepsSystemImeWhileVisible,
+            mVisible);
         if (mPlaceHoldsSystemIme == holds) return;
         mPlaceHoldsSystemIme = holds;
         if (holds) releaseSystemImeToPlace();
         else suppressSystemIme();
+    }
+
+    /**
+     * Whether the place holds the system IME, from what it {@code held}: the place that owns it
+     * holds it while this keyboard is down, or up for something else. A keyboard the travel brought
+     * up ({@code shownForTravel}) changes nothing until the wall has landed
+     * ({@link #landTravelShow}): the hand-over sets the window's IME flags, which relayouts the
+     * whole window, and neither the slide's frames nor the landed frame can afford it.
+     */
+    static boolean placeHoldsSystemIme(boolean held, boolean shownForTravel, boolean owns,
+                                       boolean externalInput, boolean keptWhileVisible,
+                                       boolean visible) {
+        if (shownForTravel) return held;
+        return owns && !externalInput && (keptWhileVisible || !visible);
+    }
+
+    /**
+     * The wall has landed with the keyboard a travel brought up: who holds the IME is settled now,
+     * after the landed frame (TermuxActivity#settlePlaceChrome).
+     */
+    public void landTravelShow() {
+        if (!mShownForTravel) return;
+        mShownForTravel = false;
+        syncPlaceSystemIme();
+    }
+
+    private volatile boolean mTextFieldHoldsFocus;
+
+    /**
+     * Whether a text field on screen is being typed into with this keyboard. While it is, the
+     * suppression of the system IME leaves focus where it is instead of handing it to the terminal.
+     */
+    public void setTextFieldHoldsFocus(boolean holds) {
+        mTextFieldHoldsFocus = holds;
     }
 
     /** Applies strict activity-wide system-IME suppression while embedded mode is enabled. */
@@ -1199,26 +1739,32 @@ public final class TermuxInAppKeyboard {
                 // Hide through the insets API first: it works at the window level, so it still
                 // lands when no view is served — the IMM hide alone fails there, and setting
                 // ALT_FOCUSABLE_IM before a successful hide strands the IME on screen for good.
+                Trace.beginSection("Keyboard.suppress.hide");
                 hideSystemImeViaInsets(activity);
                 KeyboardUtils.hideSoftKeyboard(activity, terminalView);
-                KeyboardUtils.setDisableSoftKeyboardFlags(activity);
-                int softInputMode = activity.getWindow().getAttributes().softInputMode;
-                softInputMode = (softInputMode & ~(WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
-                    | WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST))
-                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
-                activity.getWindow().setSoftInputMode(softInputMode);
+                Trace.endSection();
+                // Each written only when it differs: a window already suppressed (every show on a
+                // place that never held the IME, every return to the launcher) is not relayouted.
+                Trace.beginSection("Keyboard.suppress.window");
+                SystemImeWindowMode.applyAltFocusable(activity.getWindow(), true);
+                SystemImeWindowMode.applyMode(activity.getWindow(), SystemImeWindowMode.suppressed(
+                    activity.getWindow().getAttributes().softInputMode));
+                Trace.endSection();
                 if (mSystemImeFocusListener == null) {
                     mSystemImeFocusListener = (view, hasFocus) -> {
                         if (hasFocus) {
                             hideSystemImeViaInsets(activity);
                             KeyboardUtils.hideSoftKeyboard(activity, terminalView);
-                            KeyboardUtils.setDisableSoftKeyboardFlags(activity);
+                            SystemImeWindowMode.applyAltFocusable(activity.getWindow(), true);
                         }
                     };
                     terminalView.setOnFocusChangeListener(mSystemImeFocusListener);
                 }
-                terminalView.requestFocus();
+                // A text field of the place that is typed into with this keyboard (the Assistant's)
+                // keeps the focus it has: taking it back would end the typing it was shown for.
+                Trace.beginSection("Keyboard.suppress.focus");
+                if (!mTextFieldHoldsFocus) terminalView.requestFocus();
+                Trace.endSection();
             } finally {
                 Trace.endSection();
             }
@@ -1245,13 +1791,10 @@ public final class TermuxInAppKeyboard {
                 if (terminalView != null && mSystemImeFocusListener != null)
                     terminalView.setOnFocusChangeListener(null);
                 mSystemImeFocusListener = null;
-                KeyboardUtils.clearDisableSoftKeyboardFlags(activity);
-                int mode = activity.getWindow().getAttributes().softInputMode;
-                mode = (mode & ~(WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
-                    | WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST))
-                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
-                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
-                activity.getWindow().setSoftInputMode(mode);
+                SystemImeWindowMode.applyAltFocusable(activity.getWindow(), false);
+                SystemImeWindowMode.applyMode(activity.getWindow(),
+                    SystemImeWindowMode.releasedToPlace(
+                        activity.getWindow().getAttributes().softInputMode));
             } finally {
                 Trace.endSection();
             }
@@ -1275,6 +1818,10 @@ public final class TermuxInAppKeyboard {
         if (!mEnabled || mDestroyed || mHost == null || mExternalTextInputActive)
             return;
         mExternalTextInputActive = true;
+        if (MotionLog.enabled) {
+            KeyboardLog.log("field-begin", "by=" + MotionLog.callers(3) + " keepInPlace=" + keepKeyboardInPlace
+                + " shown=" + mVisible);
+        }
         mHost.onExternalTextInputStarted();
         resetInputPipeline();
         if (!keepKeyboardInPlace) {
@@ -1290,13 +1837,9 @@ public final class TermuxInAppKeyboard {
             mSystemImeFocusListener = null;
             Activity activity = findActivity(requireContainer().getContext());
             if (activity == null) return;
-            KeyboardUtils.clearDisableSoftKeyboardFlags(activity);
-            int mode = activity.getWindow().getAttributes().softInputMode;
-            mode = (mode & ~(WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
-                | WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST))
-                | WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
-                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
-            activity.getWindow().setSoftInputMode(mode);
+            SystemImeWindowMode.applyAltFocusable(activity.getWindow(), false);
+            SystemImeWindowMode.applyMode(activity.getWindow(), SystemImeWindowMode.externalInput(
+                activity.getWindow().getAttributes().softInputMode));
         });
     }
 
@@ -1310,6 +1853,9 @@ public final class TermuxInAppKeyboard {
         if (!mEnabled || mDestroyed || mHost == null || !mExternalTextInputActive)
             return;
         mExternalTextInputActive = false;
+        if (MotionLog.enabled) {
+            KeyboardLog.log("field-end", "by=" + MotionLog.callers(3) + " shown=" + mVisible);
+        }
         mHost.onExternalTextInputEnded();
         if (mVisible)
             showInternal();
@@ -1329,6 +1875,8 @@ public final class TermuxInAppKeyboard {
         destroyKeyPopup();
         mKeyboardView = null;
         mKeyEventHandler = null;
+        // Off, the container is put away as it always was (the hide above ran while it was on).
+        setContainerVisible(false);
 
         TerminalView terminalView = mHost.getTerminalView();
         if (terminalView != null)
@@ -1347,16 +1895,44 @@ public final class TermuxInAppKeyboard {
         }
         Trace.beginSection("Keyboard.showInternal");
         try {
-            ensureKeyboardView();
+            traced("Keyboard.ensureView", this::ensureKeyboardView);
             // Hiding keeps the renderer alive, so a theme or wallpaper change that arrived while
             // the keyboard was off screen is applied on the way back on.
-            refreshMaterialPaletteIfSignatureMoved();
-            setContainerVisible(true);
-            mHost.requestAccessoryGeometrySync();
-            recheckLayout();
+            traced("Keyboard.refreshPalette", this::refreshMaterialPaletteIfSignatureMoved);
+            traced("Keyboard.setContainerVisible", () -> setContainerVisible(true));
+            traced("Keyboard.watch", () -> {
+                watchClipboard();
+                watchScreenshots();
+            });
+            traced("Keyboard.geometrySync", mHost::requestAccessoryGeometrySync);
+            traced("Keyboard.recheckLayout", this::recheckLayout);
         } finally {
             Trace.endSection();
         }
+    }
+
+    /** Runs {@code step} inside a trace section, so a trace shows which part of a show is slow. */
+    private static void traced(@NonNull String section, @NonNull Runnable step) {
+        Trace.beginSection(section);
+        try {
+            step.run();
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    /**
+     * While the keyboard is put away, measures it for the bounds it will be shown at, so the
+     * show a swipe starts with lays nothing out from scratch. The keyboard stays GONE: it takes
+     * no room, touches, insets or focus, and every other view lays out as without it.
+     */
+    public void prewarm() {
+        if (!mEnabled || mDestroyed || mVisible || mExternalTextInputActive || mHost == null
+            || mHost.getKeyboardContainer() == null) {
+            return;
+        }
+        ensureKeyboardView();
+        mHost.prewarmKeyboardMeasure();
     }
 
     private void ensureKeyboardView() {
@@ -1377,9 +1953,10 @@ public final class TermuxInAppKeyboard {
         // Nerd Font icons (the space bar's swipe glyphs, tool keys) stay in the bundled symbols
         // font whatever face the user picked for labels; a picked font rarely has them.
         configBuilder.symbolFont = bundledSymbolsLabelFont();
+        configBuilder.symbolIcons = new KeyboardSymbolIcons(requireContainer().getContext());
         mAppliedConfigSignature = configPreferenceSignature();
         mKeyboardView = new Keyboard2View(requireContainer().getContext(),
-            configBuilder.build(), createPalette());
+            configBuilder.build(), recordedPalette());
         mAppliedPaletteInputs = paletteInputsSignature();
         mAppliedPaletteSignature = InAppKeyboardPaletteFactory.signature(
             requireContainer().getContext());
@@ -1387,8 +1964,9 @@ public final class TermuxInAppKeyboard {
         mKeyboardView.setKeyMarginScale(mKeyMarginScale);
         mKeyboardView.setKeyCornerRadiusOverride(radiusDpToPx(mKeyCornerRadiusDp));
         mKeyboardView.setKeyOpacity(mKeyOpacity < 0 ? -1f : mKeyOpacity / 100f);
-        mTapCorrection.setLayoutId(mSelectedLayoutId);
+        mTapCorrection.setLayoutId(tapLayoutKey(mSelectedLayoutId));
         mKeyboardView.setTapResolver(mTapCorrection);
+        mKeyboardView.setPasteShowsPicture(mPasteOffer.showsPicture());
         applyKeyboardToView(getSelectedLayoutData());
         applyCustomColorScheme();
         mHost.attachKeyboardView(mKeyboardView);
@@ -1421,28 +1999,296 @@ public final class TermuxInAppKeyboard {
      * layout is stale once the selection changes: rebuild the options, drop the caches, point
      * the loader at the new options, and re-render the current layout.
      */
+    /** The layout choice as stored now, to tell when it moved. */
+    private static String trmxLayoutStamp(android.content.Context context) {
+        return TrmxKeyboardLayout.choice(context) + "/" + TrmxKeyboardLayout.base(context);
+    }
+
     private void onExtraKeysChanged() {
+        mTextLayoutCache.clear();
         mLayoutOptions = buildLayoutOptions(mExtraKeysStoredValue);
         mMainKeyboardData = null;
         mNumericKeyboardData = null;
         mGreekMathKeyboardData = null;
+        mFullKeyboardData = null;
+        mSymbolsKeyboardData = null;
         if (mLayoutLoader != null)
             mLayoutLoader.setLayoutOptions(mLayoutOptions);
+        for (TermuxInAppKeyboardLayoutLoader loader : mFileLayoutLoaders.values())
+            loader.setLayoutOptions(mLayoutOptions);
         if (mKeyboardView != null) {
             resetInputPipeline();
             applyKeyboardToView(getSelectedLayoutData());
         }
     }
 
+    /**
+     * The glass faces the keys stand on, one per row top to bottom, as the launcher measured them
+     * ({@link #setGlassFaces}); empty until it has, and the palette checks its legends against the
+     * theme's base.
+     */
+    @NonNull private int[] mGlassFaces = new int[0];
+    /** The legend tone the launcher chose ({@link #setGlassFaces(int[], int)}); any until told. */
+    private int mGlassTone = InAppKeyboardPaletteFactory.TONE_ANY;
+
+    /**
+     * The faces under the keys moved (an opacity, Shade, Tint, hue or Glass change, a new
+     * wallpaper, the veil): the legends are re-chosen so they read on every row's face, and the
+     * live keyboard is repainted only when that changed a colour it draws. Called from the
+     * launcher's dress pass, never per frame of drawing; faces that did not move cost one
+     * comparison.
+     */
+    public void setGlassFaces(@NonNull int[] faces) {
+        setGlassFaces(faces, InAppKeyboardPaletteFactory.TONE_ANY);
+    }
+
+    /**
+     * {@link #setGlassFaces(int[])} with the legend tone the launcher chose on the bare face
+     * ({@code ChromeInk#bandTone}): the letters and function legends are held to it.
+     */
+    public void setGlassFaces(@NonNull int[] faces, int tone) {
+        if (java.util.Arrays.equals(faces, mGlassFaces) && tone == mGlassTone)
+            return;
+        mGlassFaces = faces.clone();
+        mGlassTone = tone;
+        if (mDestroyed || mKeyboardView == null)
+            return;
+        juloo.keyboard2.Theme.Palette next = createPalette();
+        if (mAppliedPalette != null && sameInks(mAppliedPalette, next))
+            return;
+        mKeyboardView.setPalette(next);
+        mAppliedPalette = next;
+        applyCustomColorScheme();
+        if (mKeyPopup != null) mKeyPopup.refresh();
+    }
+
+    /** The palettes a crossing blends between ({@link #beginGlassBlend}); null while none runs. */
+    @Nullable private juloo.keyboard2.Theme.Palette mBlendFrom;
+    @Nullable private juloo.keyboard2.Theme.Palette mBlendTo;
+
+    /**
+     * A look-only crossing begins: the legends drift from the palette the page being left wears to
+     * the one the arriving page will ({@link #setGlassBlend}), each built from the faces and tone
+     * rest kept for that page, so nothing is measured. Both palettes come from the memo of glass
+     * palettes, built at most once each.
+     */
+    public void beginGlassBlend(@NonNull int[] fromFaces, int fromTone, @NonNull int[] toFaces,
+                                int toTone) {
+        if (mDestroyed || mKeyboardView == null) return;
+        mBlendFrom = createPalette(fromFaces, fromTone);
+        mBlendTo = createPalette(toFaces, toTone);
+    }
+
+    /**
+     * The legends {@code share} of the way from the leaving page's inks to the arriving page's.
+     * Called at the crossing's look steps, never per frame; the keys repaint and nothing is laid
+     * out, and a step that moves no colour paints nothing.
+     */
+    public void setGlassBlend(float share) {
+        juloo.keyboard2.Theme.Palette from = mBlendFrom;
+        juloo.keyboard2.Theme.Palette to = mBlendTo;
+        if (from == null || to == null || mDestroyed || mKeyboardView == null) return;
+        juloo.keyboard2.Theme.Palette next = juloo.keyboard2.Theme.Palette.blend(from, to, share);
+        if (mAppliedPalette != null && sameInks(mAppliedPalette, next)) return;
+        mKeyboardView.setPaletteColors(next);
+        mAppliedPalette = next;
+    }
+
+    /** The blend is over; the landing's apply chooses the legends for the page it lands on. */
+    public void endGlassBlend() {
+        mBlendFrom = null;
+        mBlendTo = null;
+    }
+
+    /** The last palette handed to the view, for {@link #setGlassFace} to compare against. */
+    @Nullable private juloo.keyboard2.Theme.Palette mAppliedPalette;
+
+    /** Whether two palettes draw the same legends and caps, all that a face can move. */
+    static boolean sameInks(@NonNull juloo.keyboard2.Theme.Palette a,
+                            @NonNull juloo.keyboard2.Theme.Palette b) {
+        return a.labelColor == b.labelColor && a.subLabelColor == b.subLabelColor
+            && a.functionLabelColor == b.functionLabelColor
+            // A function chip whose fill was raised for its legend (see
+            // InAppKeyboardPaletteFactory#createGlass) is a move too.
+            && a.functionKeyBackground == b.functionKeyBackground
+            && a.actionLabelColor == b.actionLabelColor
+            && a.actionSubLabelColor == b.actionSubLabelColor
+            && a.activatedLabelColor == b.activatedLabelColor
+            && a.pressedLabelColor == b.pressedLabelColor
+            && a.lockedModifierColor == b.lockedModifierColor
+            && a.borderColor == b.borderColor
+            && a.keyGradientTopOverlay == b.keyGradientTopOverlay
+            && a.keyGradientBottomOverlay == b.keyGradientBottomOverlay
+            && a.deck == b.deck && a.deckKey == b.deckKey && a.deckLit == b.deckLit;
+    }
+
+    /** {@link #createPalette()} for the view, remembered as the one it draws. */
+    @NonNull
+    private juloo.keyboard2.Theme.Palette recordedPalette() {
+        mAppliedPalette = createPalette();
+        return mAppliedPalette;
+    }
+
+    /** Glass palettes already built, by everything they were built from. */
+    private final InAppKeyboardPaletteFactory.GlassMemo mGlassMemo =
+        new InAppKeyboardPaletteFactory.GlassMemo(4);
+
+    /** Names the accent the glass tint mixes in, in place of the stored one; given the stored one. */
+    public interface TintHue {
+        @NonNull
+        String hue(@NonNull String stored);
+    }
+
+    @Nullable private TintHue mTintHue;
+
+    /** Has the keyboard's glass take its tint accent from {@code hue} (Trmx's Tint colour); null keeps the stored one. */
+    public void setTintHue(@Nullable TintHue hue) {
+        mTintHue = hue;
+    }
+
+    /** Names the keys' corner radius in place of the stored one, in dp; given the stored one. */
+    public interface KeyCorners {
+        float radiusDp(float stored);
+
+        /** Keeps {@code radiusDp}, set by hand on the keyboard, as the keys' own radius. */
+        void keep(float radiusDp);
+    }
+
+    @Nullable private KeyCorners mKeyCorners;
+
+    /** Has the keys' corners follow the look's (null: the stored radius). */
+    public void setKeyCorners(@Nullable KeyCorners corners) {
+        mKeyCorners = corners;
+    }
+
+    /** The keys' corner radius as stored, through {@link #setKeyCorners}. */
+    private float storedKeyCornerRadiusDp() {
+        float stored = mPreferences.getInAppKeyboardKeyCornerRadiusDp();
+        KeyCorners corners = mKeyCorners;
+        return corners == null ? stored : corners.radiusDp(stored);
+    }
+
+    /** The radius {@link #setKeyCorners} answers moved: the keys are drawn at it. */
+    public void onKeyCornersChanged() {
+        if (!mEnabled || mDestroyed || mHeightAdjusting)
+            return;
+        applyKeyCornerRadiusDp(storedKeyCornerRadiusDp());
+    }
+
+    /** The tint accent {@link #setTintHue} answers moved: the palette is rebuilt in its colour. */
+    public void onTintHueChanged() {
+        if (!mEnabled || mDestroyed)
+            return;
+        refreshPalette();
+    }
+
+    @NonNull
+    private com.termux.app.chrome.GlassLook glassLook() {
+        TintHue override = mTintHue;
+        if (override == null || mPreferences == null) return com.termux.app.chrome.GlassLook.of(mPreferences);
+        return com.termux.app.chrome.GlassLook.of(mPreferences.getSurfaceGlassTint(),
+            mPreferences.getSurfaceGlassRim(), override.hue(mPreferences.getSurfaceGlassTintHue()));
+    }
+
     private juloo.keyboard2.Theme.Palette createPalette() {
+        return createPalette(mGlassFaces, mGlassTone);
+    }
+
+    private juloo.keyboard2.Theme.Palette createPalette(@NonNull int[] glassFaces, int glassTone) {
         Context context = requireContainer().getContext();
         String theme = mPreferences.getInAppKeyboardTheme();
-        juloo.keyboard2.Theme.Palette palette =
-            InAppKeyboardPaletteFactory.createGlass(context, theme,
-                com.termux.app.chrome.GlassLook.of(mPreferences));
-        InAppKeyboardColorScheme scheme = InAppKeyboardColorScheme.fromJson(context,
+        // Every chrome apply with the keyboard up asks for the palette (the legend inks, the
+        // faces, the glass base), and building it cost several ms an apply: it is built once per
+        // distinct set of inputs. "Keyboard.palette.glass.build" in a trace is a miss.
+        android.os.Trace.beginSection("Keyboard.palette.glass");
+        juloo.keyboard2.Theme.Palette palette;
+        try {
+            InAppKeyboardPaletteFactory.GlassInputs inputs =
+                InAppKeyboardPaletteFactory.glassInputs(context, theme,
+                    glassLook(), glassFaces, mKeyOpacity,
+                    glassTone);
+            palette = mGlassMemo.get(inputs);
+            if (palette == null) {
+                android.os.Trace.beginSection("Keyboard.palette.glass.build");
+                try {
+                    palette = InAppKeyboardPaletteFactory.createGlass(inputs);
+                } finally {
+                    android.os.Trace.endSection();
+                }
+                mGlassMemo.put(inputs, palette);
+            }
+        } finally {
+            android.os.Trace.endSection();
+        }
+        android.os.Trace.beginSection("Keyboard.palette.scheme");
+        InAppKeyboardColorScheme scheme = parsedColorScheme(context,
             mPreferences.getInAppKeyboardColorScheme());
-        return scheme.shouldApplyImportedPalette(theme) ? scheme.applyToPalette(palette) : palette;
+        android.os.Trace.endSection();
+        if (scheme.shouldApplyImportedPalette(theme))
+            palette = scheme.applyToPalette(palette);
+        // After the scheme: while a terminal effect is on, the deck's colours win over its keys'.
+        DeckLook deck = mDeckLook;
+        return deck == null ? palette : palette.withDeck(deck.bed, deck.bedTop, deck.key,
+            deck.keyTop, deck.keyFoot, deck.lit, deck.litInk, deck.litFoot);
+    }
+
+    /**
+     * The glass the keyboard draws on, from the palette it builds ({@link #createPalette()}): the
+     * theme's glass under the Look, with the colour scheme's or the deck's bed over it. What a sheet
+     * over the keyboard takes for its own glass, so the two always match.
+     */
+    @androidx.annotation.ColorInt
+    public int glassBaseColor(@NonNull Context fallback) {
+        // Not laid into the window yet: the dock's glass, which the keyboard's starts from.
+        if (mHost.getKeyboardContainer() == null)
+            return InAppKeyboardPaletteFactory.resolveDockGlassBaseColor(fallback);
+        Context context = requireContainer().getContext();
+        int base = InAppKeyboardPaletteFactory.resolveGlassBase(context,
+            glassLook());
+        int bed = createPalette().keyboardBackground;
+        return android.graphics.Color.alpha(bed) == 0 ? base
+            : androidx.core.graphics.ColorUtils.compositeColors(bed, base);
+    }
+
+    /** The colour scheme last parsed, the JSON and the Material defaults it was parsed from. */
+    @Nullable private InAppKeyboardColorScheme mParsedScheme;
+    @Nullable private String mParsedSchemeJson;
+    @Nullable private int[] mParsedSchemeDefaults;
+
+    /**
+     * The colour scheme for {@code json}, parsed again only when the JSON or the theme's Material
+     * defaults it seeds from moved ({@link InAppKeyboardColorScheme#sameSource}): every chrome
+     * apply with the keyboard up asks for the palette, and a parse per apply cost the swipe.
+     */
+    @NonNull
+    private InAppKeyboardColorScheme parsedColorScheme(@NonNull Context context,
+                                                      @Nullable String json) {
+        int[] defaults = InAppKeyboardPaletteFactory.defaultEditorSwatches(context);
+        InAppKeyboardColorScheme held = mParsedScheme;
+        if (held != null && InAppKeyboardColorScheme.sameSource(mParsedSchemeJson,
+                mParsedSchemeDefaults, json, defaults)) return held;
+        InAppKeyboardColorScheme scheme = InAppKeyboardColorScheme.fromJson(defaults, json);
+        mParsedScheme = scheme;
+        mParsedSchemeJson = json;
+        mParsedSchemeDefaults = defaults;
+        return scheme;
+    }
+
+    /** The deck look the keyboard wears while a terminal effect is on; null for none. */
+    @Nullable private DeckLook mDeckLook;
+
+    /**
+     * Dresses the keyboard as the CRT's accessory (an opaque bed, push-button keys, lights in
+     * the effect's palette) while {@code look} is non-null; null restores the Look's palette.
+     */
+    public void setDeckLook(@Nullable DeckLook look) {
+        if (java.util.Objects.equals(look, mDeckLook))
+            return;
+        mDeckLook = look;
+        if (mDestroyed || mKeyboardView == null)
+            return;
+        mKeyboardView.setPalette(recordedPalette());
+        if (mKeyPopup != null) mKeyPopup.refresh();
     }
 
     /** Immutable-Config inputs; a change forces a renderer rebuild on preference reload. */
@@ -1510,7 +2356,7 @@ public final class TermuxInAppKeyboard {
             return;
         }
         mAppliedPaletteInputs = paletteInputs;
-        mKeyboardView.setPalette(createPalette());
+        mKeyboardView.setPalette(recordedPalette());
         if (mKeyPopup != null) mKeyPopup.refresh();
         mAppliedPaletteSignature = InAppKeyboardPaletteFactory.signature(
             requireContainer().getContext());
@@ -1524,7 +2370,7 @@ public final class TermuxInAppKeyboard {
     @NonNull
     private String paletteInputsSignature() {
         return mPreferences.getInAppKeyboardTheme() + "|" + mPreferences.getInAppKeyboardColorScheme()
-            + "|" + mPreferences.getSurfaceGlassTint()
+            + "|" + mPreferences.getSurfaceGlassTint() + "|" + glassLook().hue
             + "|" + InAppKeyboardPaletteFactory.signature(requireContainer().getContext());
     }
 
@@ -1561,7 +2407,7 @@ public final class TermuxInAppKeyboard {
         mAppliedPaletteInputs = paletteInputsSignature();
         // Both of these reload the stored scheme, so dynamic slots re-resolve against the new
         // Material roles while pinned and imported swatches keep their persisted colors.
-        mKeyboardView.setPalette(createPalette());
+        mKeyboardView.setPalette(recordedPalette());
         applyCustomColorScheme();
         if (mKeyPopup != null) mKeyPopup.refresh();
         return true;
@@ -1589,13 +2435,12 @@ public final class TermuxInAppKeyboard {
         mLayoutRing = LauncherKeyboardLayouts.parseSelection(resources,
             mPreferences.getInAppKeyboardLayouts());
         String stored = mPreferences.getInAppKeyboardActiveLayout();
-        String active = mLayoutRing.contains(stored) ? stored : mLayoutRing.get(0);
+        String active = InAppKeyboardLayoutSource.activeId(mLayoutRing, stored);
         if (active.equals(mActiveTextLayoutId))
             return;
         mActiveTextLayoutId = active;
         // A modal pad keeps its place; it picks the new ring position up when it returns to text.
-        if (applyToView && !LAYOUT_NUMERIC.equals(mSelectedLayoutId)
-            && !LAYOUT_GREEK_MATH.equals(mSelectedLayoutId))
+        if (applyToView && !isPad(mSelectedLayoutId))
             selectLayout(active);
     }
 
@@ -1612,17 +2457,96 @@ public final class TermuxInAppKeyboard {
             }
             requestIntrinsicSizeGeometrySync();
         });
+        // Every ring layout, and the one on screen, rechecks its file too: an edit made in
+        // Settings or in a terminal lands on the same return as the ring itself.
+        for (String id : mLayoutRing)
+            recheckLayoutFile(id);
+        recheckLayoutFile(mActiveTextLayoutId);
+        // A pad's file is only watched once it exists or the pad has been opened.
+        for (String pad : PADS)
+            if (mFileLayoutLoaders.containsKey(pad) || padFileExists(pad))
+                recheckLayoutFile(pad);
+    }
+
+    private static final String[] PADS = {
+        LAYOUT_NUMERIC, LAYOUT_GREEK_MATH, LAYOUT_FULL, LAYOUT_SYMBOLS};
+
+    private static boolean padFileExists(String pad) {
+        File file = KeyboardLayoutFiles.overrideFile(KeyboardLayoutFiles.defaultHome(), pad);
+        return file != null && file.isFile();
+    }
+
+    /** The bundled XML a pad's file in {@code ~/.termux/keyboard/layouts/} stands in for. */
+    static int padResId(String pad) {
+        switch (pad) {
+            case LAYOUT_NUMERIC: return juloo.keyboard2.R.xml.numeric;
+            case LAYOUT_GREEK_MATH: return juloo.keyboard2.R.xml.greekmath;
+            case LAYOUT_FULL: return juloo.keyboard2.R.xml.full_qwerty;
+            case LAYOUT_SYMBOLS: return juloo.keyboard2.R.xml.symbols;
+            default: return 0;
+        }
+    }
+
+    /**
+     * Rechecks {@code layoutId}'s file — a stat, and a background parse only when it changed —
+     * creating its loader on first use. The launcher layout has its own; a pad's file is
+     * {@code layouts/<pad id>.xml} over the bundled pad.
+     */
+    private void recheckLayoutFile(String layoutId) {
+        if (!mEnabled || mDestroyed || layoutId == null || LAYOUT_MAIN.equals(layoutId))
+            return;
+        TermuxInAppKeyboardLayoutLoader loader = mFileLayoutLoaders.get(layoutId);
+        if (loader == null) {
+            File file = KeyboardLayoutFiles.overrideFile(KeyboardLayoutFiles.defaultHome(),
+                layoutId);
+            if (file == null)
+                return;
+            int fallbackResId;
+            if (isPad(layoutId)) {
+                // Untouched pads keep their bundled parse and cost no loader.
+                if (!file.isFile())
+                    return;
+                fallbackResId = padResId(layoutId);
+            } else {
+                LauncherKeyboardLayouts.Layout layout = LauncherKeyboardLayouts.find(
+                    requireContainer().getResources(), layoutId);
+                if (layout == null)
+                    return;
+                // A user layout has no bundled original; a broken one falls back as layout.xml does.
+                fallbackResId = layout.xmlResId != 0 ? layout.xmlResId
+                    : juloo.keyboard2.R.xml.termux_launcher_qwerty;
+            }
+            loader = new TermuxInAppKeyboardLayoutLoader(requireContainer().getContext(), file,
+                fallbackResId, mLayoutExecutor, mHost::runOnMain, mLayoutOptions,
+                mLayoutErrorReporter);
+            mFileLayoutLoaders.put(layoutId, loader);
+        }
+        loader.recheck(data -> {
+            if (mDestroyed || !mEnabled)
+                return;
+            if (LauncherKeyboardLayouts.isUserLayout(layoutId))
+                LauncherKeyboardLayouts.rememberUserLabel(layoutId, data.name);
+            if (layoutId.equals(mSelectedLayoutId)) {
+                resetInputPipeline();
+                applyKeyboardToView(formed(data));
+                requestIntrinsicSizeGeometrySync();
+            }
+        });
     }
 
     private void selectLayout(String layoutId) {
         if (!mEnabled || mDestroyed)
             return;
         String normalizedId = normalizeLayoutId(layoutId);
+        // A layout reached for the first time — a palette row or a binding outside the ring —
+        // gets its loader now, so an edited file replaces the bundled one a frame later.
+        if (!mFileLayoutLoaders.containsKey(normalizedId))
+            recheckLayoutFile(normalizedId);
         KeyboardData data = getLayoutData(normalizedId);
         if (data == null)
             return;
         mSelectedLayoutId = normalizedId;
-        mTapCorrection.setLayoutId(normalizedId);
+        mTapCorrection.setLayoutId(tapLayoutKey(normalizedId));
         resetInputPipeline();
         applyKeyboardToView(data);
         requestIntrinsicSizeGeometrySync();
@@ -1864,6 +2788,11 @@ public final class TermuxInAppKeyboard {
     }
 
     private KeyboardData getParsedLayoutData(String layoutId) {
+        if (isPad(layoutId)) {
+            KeyboardData fromFile = fileLayoutData(layoutId);
+            if (fromFile != null)
+                return fromFile;
+        }
         switch (layoutId) {
             case LAYOUT_NUMERIC:
                 if (mNumericKeyboardData == null)
@@ -1873,6 +2802,14 @@ public final class TermuxInAppKeyboard {
                 if (mGreekMathKeyboardData == null)
                     mGreekMathKeyboardData = loadBundledLayout(juloo.keyboard2.R.xml.greekmath);
                 return mGreekMathKeyboardData;
+            case LAYOUT_FULL:
+                if (mFullKeyboardData == null)
+                    mFullKeyboardData = loadBundledLayout(juloo.keyboard2.R.xml.full_qwerty);
+                return mFullKeyboardData;
+            case LAYOUT_SYMBOLS:
+                if (mSymbolsKeyboardData == null)
+                    mSymbolsKeyboardData = loadBundledLayout(juloo.keyboard2.R.xml.symbols);
+                return mSymbolsKeyboardData;
             case LAYOUT_MAIN:
                 if (mMainKeyboardData == null && mLayoutLoader != null)
                     mMainKeyboardData = mLayoutLoader.getLastKnownGood();
@@ -1880,8 +2817,28 @@ public final class TermuxInAppKeyboard {
                     mMainKeyboardData = loadBundledLayout(juloo.keyboard2.R.xml.termux_launcher_qwerty);
                 return mMainKeyboardData;
             default:
+                KeyboardData fromFile = fileLayoutData(layoutId);
+                if (fromFile != null)
+                    return fromFile;
                 return getBundledTextLayoutData(layoutId);
         }
+    }
+
+    /** {@code layoutId}'s file as its loader last parsed it, or null when it has no loader. */
+    @Nullable
+    private KeyboardData fileLayoutData(String layoutId) {
+        TermuxInAppKeyboardLayoutLoader loader = mFileLayoutLoaders.get(layoutId);
+        if (loader == null)
+            return null;
+        KeyboardData fromFile = loader.getLastKnownGood();
+        // Reached before its background parse landed: read the file now rather than
+        // flash the layout it falls back to.
+        if (fromFile == null) {
+            fromFile = loader.loadFileNow();
+            if (fromFile != null && LauncherKeyboardLayouts.isUserLayout(layoutId))
+                LauncherKeyboardLayouts.rememberUserLabel(layoutId, fromFile.name);
+        }
+        return fromFile;
     }
 
     /**
@@ -1906,20 +2863,19 @@ public final class TermuxInAppKeyboard {
     }
 
     private KeyboardData loadBundledLayout(int resourceId) {
-        KeyboardData keyboard = KeyboardData.load(requireContainer().getResources(), resourceId);
-        if (keyboard == null) {
+        KeyboardData keyboard = InAppKeyboardLayoutSource.loadBundled(
+            requireContainer().getResources(),
+            TrmxKeyboardLayout.forTrmx(resourceId, requireContainer().getContext()),
+            mLayoutOptions);
+        if (keyboard == null)
             mHost.debugLog("Failed to load bundled in-app keyboard layout " + resourceId);
-            return null;
-        }
-        return LayoutModifier.modify(keyboard, mLayoutOptions,
-            requireContainer().getResources());
+        return keyboard;
     }
 
     /** Any modal pad, any catalogued text layout, or — for anything else — where the ring is. */
     @NonNull
     private String normalizeLayoutId(@Nullable String layoutId) {
-        if (LAYOUT_NUMERIC.equals(layoutId) || LAYOUT_GREEK_MATH.equals(layoutId)
-            || LAYOUT_MAIN.equals(layoutId))
+        if (isPad(layoutId) || LAYOUT_MAIN.equals(layoutId))
             return layoutId;
         if (layoutId != null && LauncherKeyboardLayouts.find(
                 requireContainer().getResources(), layoutId) != null)
@@ -1928,6 +2884,7 @@ public final class TermuxInAppKeyboard {
     }
 
     private void resetInputPipeline() {
+        mTapCorrection.interrupt();
         if (mKeyboardView != null)
             mKeyboardView.resetInputState();
         if (mKeyEventHandler != null)
@@ -1935,9 +2892,140 @@ public final class TermuxInAppKeyboard {
     }
 
     private void setContainerVisible(boolean visible) {
+        if (!visible) {
+            unwatchClipboard();
+            unwatchScreenshots();
+        }
         if (mHost != null) {
             mHost.setKeyboardContainerVisible(visible);
         }
+    }
+
+    /**
+     * Watches the clipboard while the keys are up, so the paste glyph says when a paste will
+     * insert a picture. The clipboard is only readable while the window has focus, and coming
+     * back to the launcher resumes it before focus returns, so focus coming back reads it again.
+     */
+    private void watchClipboard() {
+        if (mWatchedClipboard != null || mStopped || mHost == null)
+            return;
+        View container = requireContainer();
+        ClipboardManager clipboard =
+            (ClipboardManager) container.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null)
+            return;
+        clipboard.addPrimaryClipChangedListener(mClipChangedListener);
+        mWatchedClipboard = clipboard;
+        ViewTreeObserver observer = container.getViewTreeObserver();
+        observer.addOnWindowFocusChangeListener(mWindowFocusListener);
+        mWatchedFocusObserver = observer;
+        readClipboardPicture();
+    }
+
+    private void unwatchClipboard() {
+        if (mWatchedClipboard != null) {
+            mWatchedClipboard.removePrimaryClipChangedListener(mClipChangedListener);
+            mWatchedClipboard = null;
+        }
+        if (mWatchedFocusObserver != null) {
+            // An observer taken before the container was attached is merged into the window's on
+            // attach and dies, so the listener is looked for in the container's current one too.
+            if (mWatchedFocusObserver.isAlive())
+                mWatchedFocusObserver.removeOnWindowFocusChangeListener(mWindowFocusListener);
+            View container = mHost == null ? null : mHost.getKeyboardContainer();
+            ViewTreeObserver current = container == null ? null : container.getViewTreeObserver();
+            if (current != null && current != mWatchedFocusObserver && current.isAlive())
+                current.removeOnWindowFocusChangeListener(mWindowFocusListener);
+            mWatchedFocusObserver = null;
+        }
+    }
+
+    private void readClipboardPicture() {
+        ClipboardManager clipboard = mWatchedClipboard;
+        if (clipboard == null)
+            return;
+        ClipDescription description;
+        try {
+            description = clipboard.getPrimaryClipDescription();
+        } catch (RuntimeException e) {
+            // A clipboard service that throws is no reason for the home screen to fall over.
+            description = null;
+        }
+        mClipboardHoldsPicture = clipboardHoldsPicture(description);
+        mClipMillis = description == null ? 0 : description.getTimestamp();
+        updatePasteOffer();
+    }
+
+    /**
+     * Follows the newest screenshot while the keys are up, so paste can offer one taken after the
+     * last copy. Down, the paste key is the clipboard's alone.
+     */
+    private void watchScreenshots() {
+        if (mStopped || mHost == null)
+            return;
+        mScreenshots.start();
+    }
+
+    private void unwatchScreenshots() {
+        mScreenshots.stop();
+        if (mScreenshot != null) {
+            mScreenshot = null;
+            updatePasteOffer();
+        }
+    }
+
+    /** Settles what paste puts in from what is known now, and shows it on the key. */
+    private void updatePasteOffer() {
+        long now = System.currentTimeMillis();
+        mPasteOffer = PasteOffer.decide(mClipMillis, mClipboardHoldsPicture, mScreenshot,
+            mConsumedScreenshotId, now);
+        mMainHandler.removeCallbacks(mPasteOfferExpiry);
+        if (mPasteOffer == PasteOffer.SCREENSHOT && mScreenshot != null)
+            mMainHandler.postDelayed(mPasteOfferExpiry, PasteOffer.millisUntilStale(mScreenshot, now));
+        Keyboard2View view = mKeyboardView;
+        if (view != null)
+            view.setPasteShowsPicture(mPasteOffer.showsPicture());
+    }
+
+    /**
+     * The screenshot the keyboard's paste puts in instead of the clipboard, or null to paste the
+     * clipboard. A screenshot is taken once: the key then goes back to the clipboard until a newer
+     * one is taken. The clipboard is read again first, as a copy made just before this paste (the
+     * clipboard panel's) has not been heard of yet and must win.
+     */
+    @Nullable
+    public RecentScreenshot.Shot takeScreenshotToPaste() {
+        if (!isVisible())
+            return null;
+        readClipboardPicture();
+        RecentScreenshot.Shot shot = mScreenshot;
+        if (mPasteOffer != PasteOffer.SCREENSHOT || shot == null)
+            return null;
+        mConsumedScreenshotId = shot.id;
+        updatePasteOffer();
+        return shot;
+    }
+
+    /** What the paste key puts in now; for tests. */
+    @NonNull
+    PasteOffer getPasteOffer() {
+        return mPasteOffer;
+    }
+
+    /**
+     * Whether the clip [description] describes pastes as a picture, from the description alone:
+     * reading the clip itself shows the system's "pasted" notice. Any concrete picture type counts,
+     * as it does for paste, which takes the picture even when a caption rides along as text. Null,
+     * which is what an unfocused launcher is given, holds nothing.
+     */
+    static boolean clipboardHoldsPicture(@Nullable ClipDescription description) {
+        if (description == null)
+            return false;
+        int count = description.getMimeTypeCount();
+        List<String> types = new ArrayList<>(count);
+        for (int i = 0; i < count; i++)
+            types.add(description.getMimeType(i));
+        return TerminalClipboard.pictureType(types) != null;
     }
 
     private View requireContainer() {

@@ -12,7 +12,6 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
-import androidx.core.graphics.drawable.DrawableCompat;
 
 import com.google.android.material.divider.MaterialDivider;
 import com.google.android.material.shape.MaterialShapeDrawable;
@@ -125,14 +124,19 @@ public final class MenuRowFactory {
         if (base == null) {
             return null;
         }
-        Drawable d = DrawableCompat.wrap(base.mutate());
-        DrawableCompat.setTint(d, color);
+        // A theme-ink glyph: a popup re-inking its rows where it stands re-inks it with them.
+        Drawable d = new ThemeGlyph(base.mutate(), color);
         d.setBounds(0, 0, sizePx, sizePx);
         return d;
     }
 
     /** Paints a row as idle or as the one under the finger. */
     public void styleRow(@NonNull TextView row, boolean highlighted, int tintBase) {
+        // An App menu row keeps its own shaped surface; only its state layer changes.
+        if (row.getBackground() instanceof AppMenuRowDrawable) {
+            ((AppMenuRowDrawable) row.getBackground()).setHighlighted(highlighted);
+            return;
+        }
         MaterialShapeDrawable bg = M3.surface(context,
             com.google.android.material.R.attr.shapeAppearanceCornerSmall,
             highlighted ? armedFill(M3.onSurface(context)) : 0x00000000);

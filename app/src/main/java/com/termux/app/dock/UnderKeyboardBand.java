@@ -25,6 +25,15 @@ public final class UnderKeyboardBand {
 
     private UnderKeyboardBand() {}
 
+    /**
+     * Whether the bands under the keyboard wear the sheet: only while one stands there and the
+     * dock is up. Phones never put a band there by default, so this only shows where a layout
+     * has (a wide landscape's apps row under the keyboard).
+     */
+    public static boolean wearsSheet(boolean bandsUnderKeyboard, boolean dockShown) {
+        return bandsUnderKeyboard && dockShown;
+    }
+
     /** {@link #KEYBOARD_GAP_DP} in pixels. */
     public static int keyboardGapPx(float density) {
         return Math.round(Math.max(0f, density) * KEYBOARD_GAP_DP);

@@ -6,8 +6,63 @@ user needs to open Termux Launcher once. All output is JSON; every command print
 JSON body and **exits 1 on an HTTP error**, with the error code (e.g. `not_owned`,
 `pane_not_found`) inside that body — always check the exit status, do not just parse stdout.
 
-Full route tables, auth and rate limits: `docs/en/LauncherCtl_API.md`. This page is the exact CLI
-surface, taken from the client script itself (`LauncherCtlApiServer.java`).
+Full route tables, auth and rate limits: `docs/LauncherCtl_API.md`. This page is the exact CLI
+surface, taken from the client script itself (`LauncherCtlApiServer.java`). The installed script
+has the last word: `launcherctl <group> --help` prints a group's usage and every flag, and a group
+that needs a command, run bare, prints the same and exits 2 without acting. A mistake in the
+command line (a flag without its value, a malformed id) also exits 2, before anything is sent.
+
+## Working in panes and windows
+
+How to run something next to yourself and get its result, the way a tmux, kitty or herdr user
+would. Each step is a command from the reference below.
+
+1. **Pane or window.** A pane shares your window, so the user sees your work beside you: a build,
+   a test run, a server, an image. A window is a whole screen of its own with its own chip, for a
+   full-screen program (an editor, `tlstore`, a TUI that wants the room) or something that should
+   not shrink your pane. On a phone, prefer a window over a third or fourth split.
+2. **Look at yourself first.** `launcherctl pane current` prints your pane: `.pane.columns`,
+   `.pane.rows`, `.pane.geometry` (left, top, columns, rows in cells), `.pane.window`, whether it
+   floats, and `.window`, the window holding it (with its `layout`). Outside a launcher pane
+   (`TERMUX_LAUNCHER_PANE` unset) it exits 2; then `pane list` and pick ids explicitly.
+3. **Let the launcher place it.** A new pane splits the focused tile, and Auto tile picks the side
+   and the size; on Home, or with a floating pane focused, it opens as a new window instead.
+   `--from`, `--direction`, `--size`, `--columns` and `--rows` on `pane open` are accepted and
+   ignored, and `pane resize` answers 409 `no_split`: Auto tile owns the sizes.
+4. **Keep the user where they are.** Always `--no-focus` unless the user asked to switch; the new
+   pane already starts in your directory (the CLI sends `$PWD` unless `--cwd` says otherwise).
+5. **Take the id, not the JSON.** `id=$(launcherctl pane open --print-id ...)` prints the new pane's
+   id and nothing else. Never derive ids from list order or examples. If you do parse JSON (with
+   `jq`, if installed), the paths are `.pane.id` after `pane open`, `.pane` (or `.id`) and
+   `.windowId` after `window open`.
+6. **Run, wait, read.** `pane write "$id" --enter 'make test'` types the command and presses
+   Enter. `pane wait "$id" --regex 'passed|failed' --timeout 120000` returns when a line matches
+   (output already there counts), printing that line as `.text`. Then `pane read "$id" --lines 80`
+   for the context. Pick a pattern that only the finished command prints — a prompt like `$ ` may
+   already be on screen. A `timeout` does not mean the command did not run: read the pane before
+   you send it again. `pane_not_running` means the shell in that pane exited.
+7. **Clean up.** `pane close "$id"` (or `window close`) when you are done; close only what you
+   opened.
+8. **Never rely on the focused pane.** Always pass your own id; the user may have moved focus,
+   switched windows or left the launcher while you worked. Everything here works with the launcher
+   in the background.
+9. **Check before using a newer flag.** `launcherctl pane list` has `"features"`; `info` (`pane
+   current`/`get`), `wait` and `print-id` are listed there, alongside `placement`, `resize`,
+   `geometry` and `windows`. The installed script always matches the running launcher, so this
+   matters when you talk to the HTTP API yourself or reuse a script written for a newer one.
+
+```sh
+launcherctl pane current      # where you are: your window, your size
+id=$(launcherctl pane open --print-id --no-focus --title tests)
+launcherctl pane write "$id" --enter 'make test'
+launcherctl pane wait "$id" --regex '^(PASS|FAIL)' --timeout 180000
+launcherctl pane read "$id" --lines 60
+launcherctl pane close "$id"
+```
+
+With `jq` installed, `launcherctl pane current | jq .pane.columns` reads one field. Without
+`jq`, read the JSON yourself rather than cutting it apart with `sed`: the field order is not part
+of the contract.
 
 ## Apps
 
@@ -28,17 +83,66 @@ launcherctl launch com.example.maps
 ## Panes
 
 ```sh
-launcherctl pane open [--cwd DIR] [--title NAME] [--tag TAG] [--no-focus] [--] [CMD ARGS...]
+launcherctl pane open [--cwd DIR] [--title NAME] [--tag TAG] [--no-focus] [--print-id]
+                      [--] [CMD ARGS...]           # --from --direction --size --columns --rows: ignored
+launcherctl pane current                           # the pane this runs in ($TERMUX_LAUNCHER_PANE)
+launcherctl pane get <id>                          # any pane of the current session
 launcherctl pane list
 launcherctl pane focus <id>
+launcherctl pane resize <id> --size 0.1-0.9 | --columns N | --rows N   # refused: 409 no_split
 launcherctl pane write <id> [--enter] <text>       # or: ... write <id> [--enter] < file
 launcherctl pane read <id> [--lines N]             # default 60, max 500
+launcherctl pane wait <id> (--match TEXT | --regex RE) [--timeout MS] [--lines N]
 launcherctl pane close <id>
 ```
 
-**Ownership is the security boundary**: `write`, `read` and `close` work only on panes *you*
-opened with `pane open` — every other pane, including the user's own shells, answers HTTP 403
-`not_owned`. `list` and `focus` work on every pane.
+**Ownership is the security boundary**: `write`, `read`, `wait`, `resize` and `close` work only
+on panes *you* opened with `pane open` (or `window open`) — every other pane, including the user's
+own shells, answers HTTP 403 `not_owned`. `current`, `get`, `list` and `focus` work on every pane.
+
+### Inspecting a pane
+
+`pane current` (and `pane get <id>`) prints
+`{"ok":true,"pane":{…},"window":{"index","id","name","current","focusedPane","owned","layout"},"layout":…}`:
+the pane's record as `pane list` has it (below), the window holding it, and that window's layout.
+Outside a launcher pane `pane current` exits 2 with a message on stderr. A pane of another session
+is 404 `pane_not_found`.
+
+### Waiting for output
+
+`pane wait <id> --match TEXT` (a literal) or `--regex RE` (a Java regular expression, matched
+against each line, so `^`/`$` are line ends) returns as soon as one of the pane's last `--lines`
+lines (default 60, max 500) matches, printing `{"ok":true,"matched":true,"id":…,"text":"<that
+line>","running":true}`. The current text counts, so output that came before the wait matches at
+once. `--timeout` is in milliseconds: default 30000, max 300000 (the CLI refuses more with exit 2,
+the server with 400), 0 checks once. No match in time is exit 1 with 408 `timeout` — the command
+may still be running, or may have printed something you did not expect: `pane read` before you
+retry, never resend blindly. If the pane's shell exits (or the pane is closed) first, it is 409
+`pane_not_running`. A bad regex is 400 `bad_request`. At most four waits run at once across
+everyone; a fifth is 429 `too_many_waits`. The CLI gives curl the timeout plus 15 s for this call.
+
+### Where the pane goes
+
+`pane open` splits the **focused tile**, and Auto tile chooses the side and the size. On Home, or
+with a floating pane focused, it opens a new window instead. `--from`, `--direction` (alias
+`--split`), `--size`, `--columns` and `--rows` are accepted and ignored, so older scripts keep
+working; do not rely on them. It starts in your current directory (`$PWD`) unless `--cwd` names
+another; the HTTP route alone defaults to home.
+
+- `pane resize` checks its arguments and then refuses: Auto tile sizes the panes. A tiled pane
+  answers 409 `no_split`, a floating one 409 `pane_not_tiled`. Do not call it.
+- Every pane record has `"window"` (window id), `"floating"`, and `"geometry"`:
+  `{"left","top","columns","rows"}` in cells within its window — use it to pick a sensible size.
+- `pane list` has `"features": ["placement","resize","geometry","windows","info","wait","print-id"]`;
+  a name that is missing means that launcher is older and lacks it (no `features` at all: none of
+  them, and the placement flags are ignored).
+- `--print-id` prints only the new pane's id, one line, instead of the JSON; a refusal still prints
+  its JSON and exits 1. In the JSON the id is `.pane.id`.
+
+```sh
+# A pane beside you running htop, without taking the keyboard:
+id=$(launcherctl pane open --print-id --no-focus -- htop)
+```
 
 - The command always runs as an **argv array** — `pane open -- kitten icat out.png`, not a shell
   string. There is no `sh -c` form built in, so **for a pipe, name `sh -c` explicitly**:
@@ -55,15 +159,15 @@ opened with `pane open` — every other pane, including the user's own shells, a
   `"running": false` means the shell exited; `write` then answers 409 `pane_not_running`.
 
 ```sh
-id=$(launcherctl pane open --title preview --no-focus -- kitten icat out.png \
-     | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+id=$(launcherctl pane open --print-id --title preview --no-focus -- kitten icat out.png)
 launcherctl pane write "$id" --enter 'make test'
+launcherctl pane wait "$id" --match 'tests passed' --timeout 120000
 launcherctl pane read "$id" --lines 40
 launcherctl pane focus "$id"
 launcherctl pane close "$id"      # close it when you're done — don't leave litter
 ```
 
-Rate limits/min: open 30, write/read/list 240, focus 120, close 60.
+Rate limits/min: open 30, write/read/wait/list/current/get 240, focus/resize 120, close 60.
 
 ## Windows
 
@@ -72,33 +176,46 @@ pane sharing the one on screen. Unlike a pane, the window's lifetime IS the comm
 exits the window closes.
 
 ```sh
-launcherctl window open [--title NAME] [--no-focus] [--] CMD ARGS...
+launcherctl window open [--cwd DIR] [--title NAME] [--no-focus] [--print-id] [--] CMD ARGS...
+launcherctl window list                 # same JSON as pane list
+launcherctl window focus <id>           # any window
+launcherctl window close <id>           # only a window you opened
 ```
 
 `CMD` is required (unlike `pane open`). The opened pane is owned exactly like `pane open`'s, so
-`pane write|read|close|focus` reach it the same way.
+`pane write|read|close|focus|resize` reach it the same way; the answer has its pane id as `id`
+(and `pane`) and the window's id as `windowId`. `window focus|close` take a window id from
+`pane list` or the id of any pane in it. `close` answers 403 `not_owned` unless every pane in the
+window is yours. Like `pane open`, it starts in `$PWD` unless `--cwd` is given, and `--print-id`
+prints only the new pane's id.
 
 ```sh
-id=$(launcherctl window open --title tlstore --no-focus -- tlstore \
-     | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+id=$(launcherctl window open --print-id --title tlstore --no-focus -- tlstore)
 launcherctl pane read "$id" --lines 40
+launcherctl window close "$id"
 ```
 
-30 requests/min.
+Requests/min: open 30, focus 120, close 60.
 
 ## Agent status
 
 Tells the window chips and sessions browser what you're doing: **Working**, **Needs you**, or
-**Idle**. See `docs/en/Agent_Status.md` for the full picture (screen-rule fallback, hook wiring).
+**Idle**. See `docs/Agent_Status.md` for the full picture (screen-rule fallback, hook wiring).
 
 ```sh
 launcherctl agent working|blocked|idle|clear [--agent NAME] [--pane ID]
-launcherctl agent install-hooks   # wires Claude Code hooks into ~/.claude/settings.json, idempotent
+launcherctl agent session --agent NAME [--id ID]   # which conversation you are in
+launcherctl agent install-hooks   # Claude Code, Codex and OpenCode hooks; leaves existing ones alone
 ```
 
-Reports for `$TERMUX_LAUNCHER_PANE` (every shell has it) unless `--pane` says otherwise. If you
-are Claude Code and hooks are installed, this already happens for you — don't also call it by
-hand mid-turn unless you have a specific reason to. opencode 2's tool service has no
+Reports for `$TERMUX_LAUNCHER_PANE` (every shell has it) unless `--pane` says otherwise.
+`session` records which conversation the agent in the pane is in, so a saved Workspace can resume
+it; without `--id` it reads the id from a hook's JSON on stdin. `install-hooks` writes
+`~/.claude/settings.json`, `~/.codex/hooks.json` and an OpenCode plugin file; Codex asks the user
+to trust its hook once (`/hooks` in Codex). Claude Code's hooks report both status and session;
+Codex's and OpenCode's report the session, and their status is read from the window title and the
+screen. Either way it happens without you: don't also call `agent` by hand mid-turn unless you
+have a specific reason to. opencode 2's tool service has no
 `TERMUX_LAUNCHER_PANE`, so there `agent` needs an explicit `--pane` (get ids from `pane list`).
 
 ## Notify, progress, clipboard
@@ -127,8 +244,8 @@ to the current pane. They only need the launcher *running*, not on screen — ex
   every app. `copy` works whether or not the launcher is on screen, as Termux:API's
   `termux-clipboard-set` always has. `paste` refuses with 409 `launcher_not_visible` when the
   launcher isn't on screen (Android only lets the app in front read the clipboard), and is 403
-  `clipboard_read_disabled` when **Settings → Terminal → Let programs read the clipboard**
-  is off — the same two rules OSC 52 follows. 60/min each. A `copy` that lands also appears in
+  `clipboard_read_disabled` when **Settings → Workspace → Clipboard → Let programs read the
+  clipboard** is off — the same two rules OSC 52 follows. 60/min each. A `copy` that lands also appears in
   the in-app keyboard's clipboard history (the clipboard corner of the Ctrl key), so the user can
   paste it again later; `paste` reads the Android clipboard, never that history.
 
@@ -179,6 +296,14 @@ picture), takes seconds for a large image, and is limited to 6 a minute; only ch
 when the user asks. If the launcher is not running the wallpaper is still set and the launcher
 catches up on next open (`launcher_refresh: on_next_open`).
 
+The `termux-*` commands that Termux:API scripts call (`termux-clipboard-get`/`-set`,
+`termux-notification`, `-remove`, `-list`, `termux-toast`, `termux-vibrate`, `termux-torch`,
+`termux-battery-status`, `termux-volume`, `termux-wallpaper`) work here without the Termux:API
+app once `tlstore install termux-api-shims` has put them in `~/.local/bin`: each one calls
+these routes. So a user's script that uses them needs the shims, not Termux:API; for your own
+calls, use `launcherctl` directly. The shims refuse to install beside the `termux-api`
+package, which provides the same names.
+
 ## Keyboard
 
 ```sh
@@ -191,16 +316,57 @@ by a full-screen program that wants the keyboard out of its way while it runs. 4
 `activity_not_running` if the launcher isn't there at all; 409 `unavailable` if the in-app
 keyboard is off. 240 requests/min each.
 
-## X11 GPU
+## Settings, the look and layouts
+
+Change these only when the user asks; they change the user's launcher at once.
 
 ```sh
-launcherctl x11 gpu           # JSON: which acceleration row fits this phone
-launcherctl x11 gpu --env     # the same, as `KEY=value` lines to eval
+launcherctl config list [--json]          # every setting with its value (--json: range, default)
+launcherctl config get ID
+launcherctl config set ID VALUE           # e.g. config set theme.mode dark
+launcherctl config export > setup.conf    # the setup as ID = VALUE lines
+launcherctl config apply setup.conf       # checks every line first; one bad line changes nothing
+launcherctl look get|set|reset PROPERTY [VALUE] [--element status|dock|keyboard|background]
+launcherctl layout get <home|terminal|terminal_minimal|sizes>   # display = the Terminal's
+launcherctl layout set <kind> FILE
+```
+
+- `config`: ids, values and defaults are in `docs/Settings_Reference.md`. A value outside a
+  setting's range is refused with the range, and nothing changes.
+- `look`: without `--element`, Global's `blur`, `opacity`, `tint`, `colour`, `corners`, `depth`,
+  `edge`, `grain`, `rim`, `vibrancy`, `margin`. `status`, `dock` and `keyboard` own only `opacity`
+  and `blur`; `background` (the Terminal's) owns `opacity`, `blur` and `dim`. `get` says whose the
+  value is (`"from"`); `reset` puts an element back on Global. Widgets, sheets and menus wear
+  Global and are refused as elements. `launcherctl look --help` has the value forms.
+- `layout set` replaces the whole document, so start from `layout get` and change one field; a
+  field left out goes back to its default. A value the launcher can't use is refused with the
+  field named, and nothing changes.
+
+## Linux apps and the display
+
+```sh
+launcherctl linux-apps [--json]           # id, name, source (+ desktop), tab-separated
+launcherctl linux-app open ID             # as a tap in the drawer; does not wait for a window
+launcherctl x11 gpu                       # JSON: which graphics profile fits this phone
+launcherctl x11 gpu --env                 # the same, as KEY=value lines to eval
+launcherctl x11 gpu --table               # the profiles the graphics benchmark tries
+launcherctl x11 gpu --wayland-env PROFILE # the exports a Linux window app gets for PROFILE
+launcherctl x11 gpu --lent-ready          # ready, or why the no-copy check cannot run here
+launcherctl x11 gpu --lent-check [APPID]  # posts=N lent=M pattern=ok|bad:WHY for that app's newest window
+launcherctl dns [sync]                    # the network Linux resolvers follow; sync rereads it
 ```
 
 ```sh
 eval "$(launcherctl x11 gpu --env)"
 ```
+
+See `display.md`.
+
+## Diagnostics
+
+`launcherctl motion-log dump|clear` prints or empties the motion log (page changes and resizes),
+which records only while **Settings → System → Diagnostics → Motion log** is on. `launcherctl media …` is the
+launcher's own media helper; do not call it.
 
 ## Failure modes
 
@@ -208,12 +374,19 @@ eval "$(launcherctl x11 gpu --env)"
   destroyed with nothing recreated yet) — not merely that another app is in the foreground. Pane
   and window routes work fine while the user is in another app or the screen is off; they only
   fail once the process is dead. Tell the user, don't retry in a loop.
-- `panes_api_disabled` (403): the user turned off **Let scripts open panes** (Settings → Terminal
-  & Status → Sessions and panes). Respect it.
+- `panes_api_disabled` (403): the user turned off **Let programs and agents control panes**
+  (Settings search finds it). Respect it.
 - `pane_open_failed` / `window_open_failed` (409): no active session, terminal limit hit, or
   compatibility mode on.
 - `pane_not_found` (404): stale id — the user closed your pane; `pane list` to resync.
+  `window_not_found` (404) is the same for a window.
+- `pane_not_tiled` (409): the pane you resize floats, so it has no split.
+- `bad_request` (400): a `pane wait` regex that doesn't compile, or a malformed argument.
 - `not_owned` (403): that pane/window isn't one you opened.
+- `timeout` (408, `pane wait`): the text didn't show up in time. Not proof the command didn't
+  run — `pane read` first. `pane_not_running` (409): that pane's shell exited before it did.
+- `too_many_waits` (429): four `pane wait`s are already running; wait for one to finish.
+- Exit 2 with a usage line on stderr: the command line itself was wrong; nothing was sent.
 - `launcher_not_visible` (409): `clipboard paste` only works with the launcher on screen;
   `clipboard_read_disabled` (403): the user turned clipboard reads off. Say so, don't retry.
 - `launcherctl: missing ~/.launcherctl/...`: the app hasn't started its local API yet.

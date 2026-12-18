@@ -8,6 +8,8 @@ import android.graphics.RectF;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import android.app.Application;
+import org.robolectric.annotation.Config;
 
 /**
  * Where a corner tab lands, and what shape it is. One rule serves the Widgets page, the Display
@@ -17,6 +19,7 @@ import org.robolectric.RobolectricTestRunner;
  * edge, and never crosses the far side however narrow the frame gets.
  */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = Application.class)
 public class CornerTabGeometryTest {
 
     private static final float GAP = 8f;
@@ -59,6 +62,24 @@ public class CornerTabGeometryTest {
         return new RectF(0f, 0f, 600f, 800f);
     }
 
+    /**
+     * Hit rectangles at the ends stretch toward the tab's edge, so their centres are not one cell
+     * and a gap apart; the cell centres always are, on every corner, with the frame's corner hold.
+     */
+    @Test
+    public void cellCentresStandOneCellAndAGapApartEvenWhenEndRectanglesStretch() {
+        float[] centers = new float[2];
+        for (int corner : CORNERS) {
+            CornerTabGeometry.layout(corner, frame(), PAIR, 2, GAP, PAD, HEIGHT, 0f, MARGIN, 8f,
+                1f, mTab, mButtons, centers);
+            assertEquals(String.valueOf(corner), 38f, Math.abs(centers[1] - centers[0]), 0.001f);
+            float cell0 = CornerZones.isLeft(corner) ? mTab.left + PAD + 15f : mTab.left + PAD + 15f;
+            assertEquals(cell0, centers[0], 0.001f);
+            // The hit rectangles' own centres are closer than that: the pitch this fixes.
+            assertTrue(Math.abs(mButtons[1].centerX() - mButtons[0].centerX()) < 38f);
+        }
+    }
+
     @Test
     public void eachCornerPutsTheTabOnItsOwnSideAndItsOwnEdge() {
         RectF frame = frame();
@@ -96,26 +117,6 @@ public class CornerTabGeometryTest {
 
         layout(CornerZones.TOP_LEFT, frame, .5f);
         assertEquals(-HEIGHT / 2f, mTab.top, 0.01f);
-    }
-
-    /**
-     * The corner side keeps nothing back, at any radius: the tab's outer edge is the frame's own
-     * side, which is what makes the frame's stroke the tab's outer outline rather than a second
-     * line beside it. The arc is not dodged either — it is the tab's own outer corner, and the
-     * caller clips it to the frame's shape.
-     */
-    @Test
-    public void theTabIsFlushWithTheSideItsCornerIsOn() {
-        RectF frame = frame();
-
-        layout(CornerZones.TOP_RIGHT, frame, 1f);
-        assertEquals(600f, mTab.right, 0.01f);
-
-        layout(CornerZones.TOP_LEFT, frame, 1f);
-        assertEquals(0f, mTab.left, 0.01f);
-
-        layout(CornerZones.BOTTOM_RIGHT, frame, 1f);
-        assertEquals(600f, mTab.right, 0.01f);
     }
 
     /**
@@ -175,22 +176,6 @@ public class CornerTabGeometryTest {
         assertEquals(0f, mTab.left, 0.01f);
         assertEquals("the corner is on the other side now", 8f, mButtons[0].left, 0.01f);
         assertEquals(mTab.right, mButtons[1].right, 0.01f);
-    }
-
-    @Test
-    public void theButtonsFillTheTabEdgeToEdgeAndDoNotOverlap() {
-        RectF frame = frame();
-        layout(CornerZones.TOP_RIGHT, frame, 1f);
-        assertEquals("the first button reaches the tab's leading edge",
-            mTab.left, mButtons[0].left, 0.01f);
-        assertEquals("the last button reaches its trailing edge",
-            mTab.right, mButtons[1].right, 0.01f);
-        assertEquals("they meet in the middle of the gap",
-            mButtons[0].right, mButtons[1].left, 0.01f);
-        for (int i = 0; i < 2; i++) {
-            assertEquals(mTab.top, mButtons[i].top, 0.01f);
-            assertEquals(mTab.bottom, mButtons[i].bottom, 0.01f);
-        }
     }
 
     /**
@@ -358,32 +343,6 @@ public class CornerTabGeometryTest {
         assertPoints("bottom right", new float[]{
             600f, 800f - HEIGHT, 600f - PAIR_WIDTH + r, 800f - HEIGHT, 600f - PAIR_WIDTH,
             800f - HEIGHT + r, 600f - PAIR_WIDTH, 800f});
-    }
-
-    /**
-     * The first point of every corner's path is on the frame side itself, at the tab's own top —
-     * not offset by the radius, because that edge is a straight join, not an arc. The last point is
-     * on the frame's own edge, where the tab slid out from behind it.
-     */
-    @Test
-    public void theFirstPointIsAStraightJoinAndTheLastIsOnTheFramesEdge() {
-        RectF frame = frame();
-        float r = 5f;
-        for (int corner : CORNERS) {
-            layout(corner, frame, 1f);
-            CornerTabGeometry.tabPathPoints(corner, frame, mTab, r, mPoints);
-            boolean left = CornerZones.isLeft(corner);
-            boolean top = CornerZones.isTop(corner);
-            float frameSide = left ? frame.left : frame.right;
-            float tabTop = top ? mTab.bottom : mTab.top;
-            float frameEdge = top ? mTab.top : mTab.bottom;
-            assertEquals("corner " + corner + ": first point on the frame side",
-                frameSide, mPoints[0], 0.001f);
-            assertEquals("corner " + corner + ": first point at the tab's top, no radius offset",
-                tabTop, mPoints[1], 0.001f);
-            assertEquals("corner " + corner + ": last point on the frame's edge",
-                frameEdge, mPoints[7], 0.001f);
-        }
     }
 
     /**

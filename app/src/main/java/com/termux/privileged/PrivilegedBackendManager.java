@@ -1,11 +1,17 @@
 package com.termux.privileged;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -51,7 +57,13 @@ public class PrivilegedBackendManager {
     private PrivilegedBackend currentBackend = new NoOpBackend();
     private ShizukuBackend shizukuBackend;
     private ShellBackend shellBackend;
-    private boolean shizukuOnlyMode;
+    @Nullable private Handler mainHandler;
+    /** Fed by every state change and every availability check; see {@link #addAvailabilityListener}. */
+    /** Read-only commands now running, by their text; see {@link #executeSharedReadCommand}. */
+    private final ConcurrentHashMap<String, CompletableFuture<String>> sharedReads =
+        new ConcurrentHashMap<>();
+    private final PrivilegedAvailabilitySignal availability =
+        new PrivilegedAvailabilitySignal(command -> mainHandler().post(command));
 
     private final ShizukuBackend.Callback shizukuCallback = new ShizukuBackend.Callback() {
         @Override
@@ -83,7 +95,6 @@ public class PrivilegedBackendManager {
 
     public CompletableFuture<Boolean> initialize(Context context) {
         this.applicationContext = context.getApplicationContext();
-        shizukuOnlyMode = false;
         updateState(BackendState.INITIALIZING, StatusReason.UNAVAILABLE, "Choosing backend");
 
         return CompletableFuture.supplyAsync(this::reselectBackendInternal, getExecutorService());
@@ -104,23 +115,54 @@ public class PrivilegedBackendManager {
 
     public CompletableFuture<Boolean> initializeShizukuOnly(Context context) {
         this.applicationContext = context.getApplicationContext();
-        shizukuOnlyMode = true;
-        // A healthy backend is left alone. This runs on every activity resume (and every
-        // Shizuku lock press); tearing down a READY backend to rebuild the same one made
+        if (!isPreferShizuku()) {
+            // The choice forbids Shizuku: the A-Z lock reports "not available" and the backend stays as it is.
+            return CompletableFuture.completedFuture(false);
+        }
+        // A healthy backend is left alone. This runs on a Shizuku lock press and the settings
+        // screen's permission request; tearing down a READY backend to rebuild the same one made
         // isPrivilegedAvailable() read false for the first seconds after each home-return,
         // which silently starved every privileged consumer — most visibly the CPU card's
         // process list. isAvailable() pings the binder, so a dead Shizuku still re-initializes.
         if (currentBackend instanceof ShizukuBackend && isPrivilegedAvailable()) {
             return CompletableFuture.completedFuture(true);
         }
+        final PrivilegedBackend previousBackend = currentBackend;
+        final boolean previousShellHealthy = previousBackend instanceof ShellBackend && isPrivilegedAvailable();
         updateState(BackendState.INITIALIZING, StatusReason.UNAVAILABLE, "Initializing Shizuku");
         return CompletableFuture.supplyAsync(() -> {
             boolean initialized = attemptShizukuInitialization(applicationContext);
             if (!initialized) {
-                fallbackToNoOp("Shizuku unavailable");
+                // A rooted phone without Shizuku keeps the su backend it already had.
+                switch (decideFallback(isMasterEnabled(), previousShellHealthy, isShellFallbackEnabled())) {
+                    case KEEP_SHELL:
+                        applyBackend(previousBackend, BackendState.FALLBACK_SHELL,
+                            StatusReason.FALLBACK_SHELL, "Shizuku unavailable, keeping shell backend");
+                        break;
+                    case SHELL:
+                        fallbackToShell("Shizuku unavailable");
+                        break;
+                    default:
+                        fallbackToNoOp("Shizuku unavailable");
+                        break;
+                }
             }
             return initialized;
         }, getExecutorService());
+    }
+
+    enum FallbackAfterShizuku { KEEP_SHELL, SHELL, NONE }
+
+    /** What to do once Shizuku could not be used. Pure so the branches are unit-tested. */
+    static FallbackAfterShizuku decideFallback(boolean masterEnabled, boolean previousShellHealthy,
+                                               boolean shellFallbackEnabled) {
+        if (!masterEnabled) {
+            return FallbackAfterShizuku.NONE;
+        }
+        if (previousShellHealthy) {
+            return FallbackAfterShizuku.KEEP_SHELL;
+        }
+        return shellFallbackEnabled ? FallbackAfterShizuku.SHELL : FallbackAfterShizuku.NONE;
     }
 
     public CompletableFuture<Boolean> reselectBackend() {
@@ -137,24 +179,23 @@ public class PrivilegedBackendManager {
                 return false;
             }
 
-            if (isPreferShizuku()) {
-                boolean hasShizuku = attemptShizukuInitialization(applicationContext);
-                if (hasShizuku) {
-                    return currentBackend.isAvailable();
-                }
-                if (isShellFallbackEnabled()) {
-                    return fallbackToShell("Shizuku unavailable at startup");
-                }
-                fallbackToNoOp("Shizuku unavailable and shell fallback disabled");
-                return false;
+            PrivilegedChoice choice = choice();
+            switch (choice.first()) {
+                case SHIZUKU:
+                    if (attemptShizukuInitialization(applicationContext)) {
+                        return currentBackend.isAvailable();
+                    }
+                    if (choice.shellAfterShizukuFailed()) {
+                        return fallbackToShell("Shizuku unavailable at startup");
+                    }
+                    fallbackToNoOp("Shizuku unavailable and the choice is Shizuku only");
+                    return false;
+                case SHELL:
+                    return fallbackToShell("Root selected by settings");
+                default:
+                    fallbackToNoOp("No privileged backend enabled by settings");
+                    return false;
             }
-
-            if (isShellFallbackEnabled()) {
-                return fallbackToShell("Shell backend selected by settings");
-            }
-
-            fallbackToNoOp("No privileged backend enabled by settings");
-            return false;
         } catch (Exception e) {
             Log.e(TAG, "Failed to initialize privileged backend", e);
             fallbackToNoOp("Initialization exception: " + e.getMessage());
@@ -169,7 +210,8 @@ public class PrivilegedBackendManager {
         shizukuBackend = new ShizukuBackend(shizukuCallback);
         boolean initialized = shizukuBackend.initialize(context).join();
         if (!initialized || !shizukuBackend.isAvailable()) {
-            shizukuBackend.cleanup();
+            // Keep its listeners: a Shizuku that starts later reaches handleShizukuBinderReceived.
+            shizukuBackend.standDown();
             updateState(BackendState.SERVICE_NOT_RUNNING, StatusReason.SERVICE_NOT_RUNNING,
                 "Shizuku service not running");
             return false;
@@ -197,7 +239,7 @@ public class PrivilegedBackendManager {
         }
 
         shellBackend = new ShellBackend();
-        boolean shellReady = shellBackend.initialize(applicationContext).join();
+        boolean shellReady = shellBackend.initialize(applicationContext, choice().allowsRish()).join();
         if (shellReady && shellBackend.hasPermission()) {
             applyBackend(shellBackend, BackendState.FALLBACK_SHELL, StatusReason.FALLBACK_SHELL, reason);
             return true;
@@ -222,9 +264,7 @@ public class PrivilegedBackendManager {
         } else {
             applyBackend(currentBackend, BackendState.PERMISSION_DENIED, StatusReason.DENIED,
                 "Shizuku permission denied");
-            if (!shizukuOnlyMode) {
-                fallbackToShell("Shizuku permission denied");
-            }
+            fallbackToShell("Shizuku permission denied");
         }
     }
 
@@ -235,9 +275,7 @@ public class PrivilegedBackendManager {
 
         updateState(BackendState.SERVICE_NOT_RUNNING, StatusReason.BINDER_DEAD,
             "Shizuku binder died");
-        if (!shizukuOnlyMode) {
-            fallbackToShell("Shizuku binder dead");
-        }
+        fallbackToShell("Shizuku binder dead");
     }
 
     private void handleShizukuBinderReceived() {
@@ -272,6 +310,9 @@ public class PrivilegedBackendManager {
             this.statusMessage = message;
         }
         Log.i(TAG, "Backend state -> " + state + ", reason -> " + reason + ", message -> " + message);
+        // Every transition that can flip availability passes here (initialize, the Shizuku
+        // callbacks, the shell fallback, the master switch's reselect, cleanup).
+        isPrivilegedAvailable();
     }
 
     private boolean isCurrentBackendConsistentForState(BackendState state) {
@@ -340,13 +381,59 @@ public class PrivilegedBackendManager {
         }
     }
 
+    /** True when the active backend is the shell backend running through su. */
+    public boolean isRootActive() {
+        if (!isMasterEnabled()) {
+            return false;
+        }
+        PrivilegedBackend backend = currentBackend;
+        return backend instanceof ShellBackend && ((ShellBackend) backend).isRoot()
+            && getBackendState() == BackendState.FALLBACK_SHELL;
+    }
+
+    /**
+     * Whether any privileged backend (Shizuku, or su/rish) can run a command right now. Each call
+     * also reports what it found to the availability listeners, so a binder that died without a
+     * callback, or a master switch flipped under us, is noticed by the next reader (the stats
+     * sampler reads this every tick).
+     */
     public boolean isPrivilegedAvailable() {
+        boolean available = computePrivilegedAvailable();
+        availability.report(available);
+        return available;
+    }
+
+    private boolean computePrivilegedAvailable() {
         if (!isMasterEnabled()) {
             return false;
         }
         BackendState state = getBackendState();
         return (state == BackendState.READY || state == BackendState.FALLBACK_SHELL)
             && currentBackend != null && currentBackend.isAvailable() && currentBackend.hasPermission();
+    }
+
+    /**
+     * Main thread only: the availability the listeners were last told, with no binder call. A
+     * view deciding whether to show a privileged reading reads this and listens, so it starts
+     * hidden until the backend has decided and never misses a change after.
+     */
+    public boolean isPrivilegedAvailableForUi() {
+        return availability.delivered();
+    }
+
+    /**
+     * Main thread only. The listener hears each real flip of {@link #isPrivilegedAvailable()},
+     * on main; it is not called with the current value (read {@link #isPrivilegedAvailableForUi()}).
+     * Pair with {@link #removeAvailabilityListener} in the matching lifecycle callback: this
+     * singleton outlives every activity and view.
+     */
+    public void addAvailabilityListener(@NonNull PrivilegedAvailabilitySignal.Listener listener) {
+        availability.add(listener);
+    }
+
+    /** Main thread only. */
+    public void removeAvailabilityListener(@NonNull PrivilegedAvailabilitySignal.Listener listener) {
+        availability.remove(listener);
     }
 
     public PrivilegedBackend.Type getBackendType() {
@@ -422,6 +509,26 @@ public class PrivilegedBackendManager {
         return currentBackend.executeCommand(command);
     }
 
+    /**
+     * {@link #executeCommand} for a read-only command that several pollers may ask for at once
+     * (the status bar's sampler and a Home system widget each build the same stats command). While
+     * an identical command is still running, the caller shares its result instead of starting a
+     * second one: on Shizuku every command is a remote process with its own binder proxy and death
+     * registration, so a duplicate is not free. Only for commands that change nothing; anything
+     * with an effect ({@code input keyevent}, installs) goes through {@link #executeCommand} so a
+     * repeat still happens.
+     */
+    public CompletableFuture<String> executeSharedReadCommand(String command) {
+        if (command == null) return executeCommand(null);
+        CompletableFuture<String> running = sharedReads.get(command);
+        if (running != null && !running.isDone()) return running;
+        CompletableFuture<String> started = executeCommand(command);
+        if (started.isDone()) return started;
+        sharedReads.put(command, started);
+        started.whenComplete((output, error) -> sharedReads.remove(command, started));
+        return started;
+    }
+
     public String getStatusDescription() {
         StringBuilder builder = new StringBuilder();
         builder.append("Backend: ").append(getBackendType());
@@ -441,6 +548,11 @@ public class PrivilegedBackendManager {
             "Resources cleaned up");
     }
 
+    @NonNull private synchronized Handler mainHandler() {
+        if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
+        return mainHandler;
+    }
+
     private synchronized ExecutorService getExecutorService() {
         if (executorService.isShutdown() || executorService.isTerminated()) {
             executorService = Executors.newSingleThreadExecutor();
@@ -448,16 +560,25 @@ public class PrivilegedBackendManager {
         return executorService;
     }
 
+    private PrivilegedChoice choice() {
+        return applicationContext == null ? PrivilegedChoice.AUTO : PrivilegedPolicyStore.getChoice(applicationContext);
+    }
+
     private boolean isMasterEnabled() {
-        return applicationContext == null || PrivilegedPolicyStore.isMasterEnabled(applicationContext);
+        return choice() != PrivilegedChoice.OFF;
     }
 
     private boolean isPreferShizuku() {
-        return applicationContext == null || PrivilegedPolicyStore.isPreferShizuku(applicationContext);
+        return choice().allowsShizuku();
     }
 
     private boolean isShellFallbackEnabled() {
-        return applicationContext == null || PrivilegedPolicyStore.isShellFallbackEnabled(applicationContext);
+        return choice().allowsRoot();
+    }
+
+    /** What the settings screen shows as running now. */
+    public PrivilegedChoice.Status currentStatus() {
+        return choice().status(getBackendState(), currentBackend instanceof ShizukuBackend);
     }
 
     private static class NoOpBackend implements PrivilegedBackend {

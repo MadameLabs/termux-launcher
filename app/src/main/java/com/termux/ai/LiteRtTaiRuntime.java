@@ -284,63 +284,9 @@ public final class LiteRtTaiRuntime implements TaiRuntime {
 
     @NonNull
     @Override
-    public JSONObject chat(
-        @NonNull String modelId,
-        @NonNull String systemPrompt,
-        @NonNull String userPrompt,
-        @NonNull TaiRuntimeOptions options
-    ) throws JSONException {
-        return generate(modelId, "chat", TaiChatRequest.simple(systemPrompt, userPrompt), options, null);
-    }
-
-    @NonNull
-    @Override
-    public JSONObject chat(
-        @NonNull String modelId,
-        @NonNull String systemPrompt,
-        @NonNull String userPrompt,
-        @NonNull TaiRuntimeOptions options,
-        @NonNull TaiGenerationCallback callback
-    ) throws JSONException {
-        return generate(modelId, "chat", TaiChatRequest.simple(systemPrompt, userPrompt), options, callback);
-    }
-
-    @NonNull
-    @Override
-    public JSONObject chat(
-        @NonNull String modelId,
-        @NonNull TaiChatRequest request,
-        @NonNull TaiRuntimeOptions options
-    ) throws JSONException {
-        return generate(modelId, "chat", request, options, null);
-    }
-
-    @NonNull
-    @Override
-    public JSONObject chat(
-        @NonNull String modelId,
-        @NonNull TaiChatRequest request,
-        @NonNull TaiRuntimeOptions options,
-        @NonNull TaiGenerationCallback callback
-    ) throws JSONException {
-        return generate(modelId, "chat", request, options, callback);
-    }
-
-    @NonNull
-    @Override
-    public JSONObject complete(@NonNull String modelId, @NonNull String prompt, @NonNull TaiRuntimeOptions options) throws JSONException {
-        return generate(modelId, "completion", TaiChatRequest.oneShot("", prompt), options, null);
-    }
-
-    @NonNull
-    @Override
-    public JSONObject complete(
-        @NonNull String modelId,
-        @NonNull String prompt,
-        @NonNull TaiRuntimeOptions options,
-        @NonNull TaiGenerationCallback callback
-    ) throws JSONException {
-        return generate(modelId, "completion", TaiChatRequest.oneShot("", prompt), options, callback);
+    public JSONObject generate(@NonNull String modelId, @NonNull TaiChatRequest request, @NonNull TaiRuntimeOptions options,
+                               @Nullable TaiGenerationCallback callback) throws JSONException {
+        return generate(modelId, request.mode(), request, options, callback);
     }
 
     @NonNull
@@ -700,9 +646,8 @@ public final class LiteRtTaiRuntime implements TaiRuntime {
                         TaiLoadBudget.Plan cpuPlan = cpuFallbackPlan(modelSpec, cpuOptions);
                         if (!cpuPlan.fits) {
                             throw new BudgetRefusal("GPU initialization failed (" + gpuException.getMessage()
-                                + ") and the CPU fallback does not fit the memory budget: needs "
-                                + cpuPlan.neededFreeBytes() / (1024L * 1024L) + " MB free, "
-                                + cpuPlan.availableBytes / (1024L * 1024L) + " MB available.", gpuException);
+                                + ") and the CPU fallback does not fit the memory budget: " + cpuPlan.needText() + ".",
+                                gpuException);
                         }
                         Backend backend = new Backend.CPU();
                         initializedBackendName = backend.getName();
@@ -1038,7 +983,11 @@ public final class LiteRtTaiRuntime implements TaiRuntime {
         lastLoadDropBytes = -1L;
         if (lastLoadMeter != null) lastLoadMeter.stop();
         lastLoadMeter = null;
-        TaiLoadMeter meter = TaiLoadMeter.start(appContext);
+        // A native init: nothing can cancel it, so the runtime's watch ends the process instead
+        // when memory runs out under it (TaiPressureWatch).
+        TaiLoadMeter meter = TaiLoadMeter.startNativeInit(appContext, new TaiLoadMeter.NativeInit(modelSpec,
+            deviceCapabilities, TaiModelSpec.BACKEND_LITERT_LM, accelerator,
+            options.contextWindow != null ? options.contextWindow : TaiLoadBudget.FLOOR_CONTEXT));
         boolean initialized = false;
         try {
             Engine created = createAndInitializeEngine(modelSpec, modelPath, options, profile, deviceCapabilities, backend);

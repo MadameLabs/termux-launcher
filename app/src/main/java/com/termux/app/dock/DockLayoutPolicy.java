@@ -1,12 +1,17 @@
 package com.termux.app.dock;
 
+import androidx.annotation.NonNull;
+
 import com.termux.app.launcher.drawer.AppDrawerGestureArbiter;
 import com.termux.app.launcher.paging.PageTickStrip;
+import com.termux.app.place.Element;
 import com.termux.app.place.PlaceLayout;
 import com.termux.app.statusbar.StatusBarEdgeGeometry;
 import com.termux.app.terminal.AccessoryStackLayoutPolicy;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
+
+import java.util.List;
 
 /**
  * Pure dock sizing. Everything the dock's geometry depends on arrives as a plain value in
@@ -25,16 +30,37 @@ public final class DockLayoutPolicy {
     /** Where the dock size sliders land; index 2 is the shipped default. */
     private static final float[] SIZE_PRESETS = {1.72f, 1.95f, 2.18f, 2.45f};
 
-    /** The size-progress window the presets are normalized into. */
+    /**
+     * The size-progress window the presets are normalized into: progress 0 at the first figure,
+     * 1 at the second. It is the unit every curve below is drawn in, so it never moves; how far
+     * past it a style's size runs is its own ceiling.
+     */
     private static final float SIZE_PROGRESS_MIN_SCALE = 1.45f;
     private static final float SIZE_PROGRESS_MAX_SCALE = 2.45f;
+
+    /**
+     * Where Floating's size stops: the top of the stored range, so the largest size the store
+     * keeps is the largest icon it draws (about 55dp). Past the window's last preset point both
+     * styles' curves run on along their last segment ({@link
+     * AccessoryStackLayoutPolicy#interpolatePresetCurve} extrapolates), so every size inside the
+     * window draws exactly the icon it always did; only the stretch above it is new.
+     */
+    private static final float SIZE_PROGRESS_CEILING =
+        (TermuxPreferenceConstants.TERMUX_APP.MAX_APP_LAUNCHER_BAR_HEIGHT - SIZE_PROGRESS_MIN_SCALE)
+            / (SIZE_PROGRESS_MAX_SCALE - SIZE_PROGRESS_MIN_SCALE);
 
     /**
      * The default (square) dock runs the same slider one notch up the icon curve than the capsule,
      * because its rows carry less padding for the same visual weight.
      */
     private static final float DEFAULT_DOCK_SIZE_PRESET_SHIFT = 0.27f;
-    private static final float DEFAULT_DOCK_SIZE_MAX_PROGRESS = 1.18f;
+    /**
+     * Where Docked's shifted progress stops: a stored 2.56, which draws about the 55-56dp icon
+     * Floating tops out at. Docked's curve climbs about twice as fast per step of the scale, so
+     * running it to the top of the stored range would have drawn a 75dp icon. It was 1.18 (2.36,
+     * a 47dp icon) before the largest size grew.
+     */
+    private static final float DEFAULT_DOCK_SIZE_MAX_PROGRESS = 1.38f;
     private static final float[] DEFAULT_DOCK_ICON_PROGRESS_POINTS = {0.54f, 0.77f, 1.00f, 1.18f};
     private static final float[] DEFAULT_DOCK_ICON_SCALE_POINTS = {
         1.3068f, 1.487604f, 1.68f, 1.89072f
@@ -92,6 +118,14 @@ public final class DockLayoutPolicy {
     public static final float LONE_ROW_AIR_DP = 4f;
 
     /**
+     * The band a lone row's page ticks stand in, which is also the air it keeps on the side away
+     * from them. The strip's own band ({@link PageTickStrip#BAND_DP}) is the space between two
+     * rows of one sheet; a bar one icon tall spent it twice, above and below its icons, so it keeps
+     * the tick and a sliver either side of it instead.
+     */
+    public static final float LONE_ROW_STRIP_BAND_DP = 6.5f;
+
+    /**
      * The air a pinned-apps row sharing its container keeps around its icons, above and below.
      *
      * <p>It is the letters' own crown ({@link AccessoryStackLayoutPolicy#AZ_ROW_CROWN_DP}) rather
@@ -102,6 +136,16 @@ public final class DockLayoutPolicy {
      * on every step and in both styles.
      */
     public static final float SHARED_ROW_AIR_DP = AccessoryStackLayoutPolicy.AZ_ROW_CROWN_DP;
+
+    /**
+     * The Search field (once the Prompt line's) as it stands under the apps row: the field view's height (its tap
+     * target, {@link PromptLineFieldView#HIT_HEIGHT_DP}) and the well drawn centred in it
+     * ({@link PromptLineFieldView#WELL_HEIGHT_DP}).
+     */
+    public static final float PROMPT_FIELD_HEIGHT_DP = PromptLineFieldView.HIT_HEIGHT_DP;
+    public static final float PROMPT_FIELD_WELL_DP = PromptLineFieldView.WELL_HEIGHT_DP;
+    /** The field's side inset inside the slab: the dock's content inset, the row's 14 dp. */
+    public static final float PROMPT_FIELD_SIDE_INSET_DP = 14f;
 
     /** Everything the dock's numbers are a function of, snapshotted by the caller. */
     public static final class DockInputs {
@@ -116,10 +160,15 @@ public final class DockLayoutPolicy {
         public final boolean appsRowOnEdge;
         /** Of those, the ones that stand as a column on a side edge: the rail. */
         public final boolean appsOnRail;
+        /** The rail's icon, dp; 0 for the rail's own {@link #DOCK_RAIL_ICON_SIZE_DP}. */
+        public final float railIconDp;
         /**
          * The row shares its container with nothing else — the only dock row on the bottom edge, or
-         * the only bar on its plank off the dock, which a rail always is. It is what swaps the
-         * dock's own paddings for {@link #LONE_ROW_AIR_DP}; the icon is the same size either way.
+         * the only bar on its plank off the dock, which a rail always is. The extra keys beside it
+         * do not count ({@link #appsRowAloneOnDock}), so the row is the same band on Home and in
+         * a window while the keys fold in and out. It swaps the dock's own
+         * paddings for {@link #LONE_ROW_AIR_DP}, and lets the icon fill the preset's whole
+         * baseline rather than a share of it ({@link #iconPxForScale}).
          */
         public final boolean appsRowAlone;
         /**
@@ -136,11 +185,29 @@ public final class DockLayoutPolicy {
          * their own beside it, and its own air is unchanged.
          */
         public final boolean appsRowPageStripShown;
+        /**
+         * What the dock's style asks of its slab ({@link DockSurfaceSpec}): {@link
+         * DockSurfaceSpec#PLAIN}, the dock as it always was, unless the caller says otherwise.
+         */
+        public final DockSurfaceSpec surface;
         public final float density;
         /** The dock size preset, as stored (a raw scale, not a progress). */
         public final float barHeightScale;
         /** Configured dock horizontal inset in dp, before clamping. */
         public final int dockHorizontalInsetDp;
+        /**
+         * The one icon size in dp (ADR 0020 §3), or 0 for the old height-scale curves. When set,
+         * the pinned row draws exactly this icon on every design and style, its band grows
+         * around it, and no slot fit shrinks it.
+         */
+        public final float iconDp;
+        /** The least distance in dp from the screen edge to the row's first slot (spec §8a). */
+        public final float minSideInsetDp;
+        /**
+         * Nonzero: the row holds as many slots as the Home grid has columns, and stands in by
+         * this inset (the grid's side margin, dp) so its icons sit on the grid's column centres.
+         */
+        public final float alignToGridDp;
         /** Configured dock corner radius in dp, negative for the follow-the-style radius. */
         public final int configuredCornerRadiusDp;
         /** Row switches as resolved for the place, before the edge gate. */
@@ -163,18 +230,66 @@ public final class DockLayoutPolicy {
         public final boolean railOnRight;
         public final int displayCutoutInsetLeftPx;
         public final int displayCutoutInsetRightPx;
+        /**
+         * How much of the Search field the slab carries under the apps row, 0..1: 1 while the
+         * page's layout turns the field on, with whichever design (#96), 0 while it does not,
+         * and between while the toggle, the palette or a slide across the seam eases the slab's
+         * height. Read off its own value rather than the dress, so the slab can ease out after
+         * the toggle has already moved on.
+         */
+        public final float promptFieldReveal;
+        /**
+         * Where this place's layout puts the pinned-apps row away ({@link #appsRowEnabledPref}
+         * false), how the half that does show it measures it: that half's Style, its dock size
+         * and whether the row stands alone there. The row stays in the dock's view while it is put
+         * away, and a slide brings it back with the icons it already has; handed no icon here it
+         * sized them from its own host, a fill ratio a few dp smaller, and they grew at the settle.
+         * {@link Float#NaN} for the scale while no half shows the row. Read for nothing else: the
+         * band of a row put away stays zero.
+         */
+        public final boolean hiddenRowCapsule;
+        public final float hiddenRowBarHeightScale;
+        public final boolean hiddenRowAlone;
+        /**
+         * The slot icon and usable width of that put-away row as the half that shows it lays it
+         * out at rest ({@link DockLayout#slotIconPx}, {@link DockLayout#appsRowUsableWidthPx}):
+         * its side inset, its host's width. Negative while not measured.
+         */
+        public final int hiddenRowSlotIconPx;
+        public final int hiddenRowUsableWidthPx;
+        /**
+         * The width the pinned-apps row's host spans, px, before the row's side inset: the
+         * content's width between the display cutouts. Zero while not known, and the row's icon
+         * is then not held to a slot.
+         */
+        public final int rowWidthPx;
+        /** How many slots a page of the row lying down shares its width between. */
+        public final int slotCount;
 
         private DockInputs(Builder b) {
+            this.hiddenRowSlotIconPx = b.hiddenRowSlotIconPx;
+            this.hiddenRowUsableWidthPx = b.hiddenRowUsableWidthPx;
+            this.rowWidthPx = b.rowWidthPx;
+            this.slotCount = b.slotCount;
+            this.hiddenRowCapsule = b.hiddenRowCapsule;
+            this.hiddenRowBarHeightScale = b.hiddenRowBarHeightScale;
+            this.hiddenRowAlone = b.hiddenRowAlone;
+            this.promptFieldReveal = b.promptFieldReveal;
             this.preferencesAvailable = b.preferencesAvailable;
             this.capsule = b.capsule;
             this.appsRowOnEdge = b.appsRowOnEdge;
             this.appsOnRail = b.appsOnRail;
+            this.railIconDp = b.railIconDp;
             this.appsRowAlone = b.appsRowAlone;
             this.appsRowNextToCanvas = b.appsRowNextToCanvas;
             this.appsRowPageStripShown = b.appsRowPageStripShown;
+            this.surface = b.surface != null ? b.surface : DockSurfaceSpec.PLAIN;
             this.density = b.density;
             this.barHeightScale = b.barHeightScale;
             this.dockHorizontalInsetDp = b.dockHorizontalInsetDp;
+            this.iconDp = b.iconDp;
+            this.minSideInsetDp = b.minSideInsetDp;
+            this.alignToGridDp = b.alignToGridDp;
             this.configuredCornerRadiusDp = b.configuredCornerRadiusDp;
             this.appsRowEnabledPref = b.appsRowEnabledPref;
             this.azRowEnabledPref = b.azRowEnabledPref;
@@ -196,15 +311,20 @@ public final class DockLayoutPolicy {
             private boolean capsule;
             private boolean appsRowOnEdge;
             private boolean appsOnRail;
+            private float railIconDp;
             private boolean appsRowAlone;
             private boolean appsRowNextToCanvas;
             // Every row that lies down carries the ticks' band, whether or not it has a second
             // page to show — the band is its air, so a row that gained a page cannot grow by it.
             private boolean appsRowPageStripShown = true;
+            private DockSurfaceSpec surface = DockSurfaceSpec.PLAIN;
             private float density = 1f;
             private float barHeightScale = SIZE_PRESETS[2];
             private int dockHorizontalInsetDp =
                 TermuxPreferenceConstants.TERMUX_APP.DEFAULT_SURFACE_HORIZONTAL_INSET;
+            private float iconDp;
+            private float minSideInsetDp;
+            private float alignToGridDp;
             private int configuredCornerRadiusDp =
                 TermuxPreferenceConstants.TERMUX_APP.DEFAULT_APP_LAUNCHER_DOCK_CORNER_RADIUS;
             private boolean appsRowEnabledPref;
@@ -219,17 +339,53 @@ public final class DockLayoutPolicy {
             private boolean railOnRight;
             private int displayCutoutInsetLeftPx;
             private int displayCutoutInsetRightPx;
+            private float promptFieldReveal;
+            private boolean hiddenRowCapsule;
+            private float hiddenRowBarHeightScale = Float.NaN;
+            private boolean hiddenRowAlone;
+            private int hiddenRowSlotIconPx = -1;
+            private int hiddenRowUsableWidthPx = -1;
+            private int rowWidthPx;
+            private int slotCount = 1;
+
+            /**
+             * {@link DockInputs#hiddenRowSlotIconPx} and its width, from the half that shows the
+             * row, laid out at rest.
+             */
+            public Builder hiddenRowSlot(int slotIconPx, int usableWidthPx) {
+                this.hiddenRowSlotIconPx = slotIconPx;
+                this.hiddenRowUsableWidthPx = usableWidthPx;
+                return this;
+            }
+
+            public Builder rowWidthPx(int v) { this.rowWidthPx = v; return this; }
+            public Builder slotCount(int v) { this.slotCount = v; return this; }
+
+            /** {@link DockInputs#hiddenRowCapsule} and its pair, from the half that shows the row. */
+            public Builder hiddenRowAsShown(boolean capsule, float barHeightScale, boolean alone) {
+                this.hiddenRowCapsule = capsule;
+                this.hiddenRowBarHeightScale = barHeightScale;
+                this.hiddenRowAlone = alone;
+                return this;
+            }
 
             public Builder preferencesAvailable(boolean v) { this.preferencesAvailable = v; return this; }
+            public Builder promptFieldReveal(float v) { this.promptFieldReveal = v; return this; }
             public Builder capsule(boolean v) { this.capsule = v; return this; }
             public Builder appsRowOnEdge(boolean v) { this.appsRowOnEdge = v; return this; }
             public Builder appsOnRail(boolean v) { this.appsOnRail = v; return this; }
+            /** The rail's icon, dp; 0 keeps {@link #DOCK_RAIL_ICON_SIZE_DP}. */
+            public Builder railIconDp(float v) { this.railIconDp = v; return this; }
             public Builder appsRowAlone(boolean v) { this.appsRowAlone = v; return this; }
             public Builder appsRowNextToCanvas(boolean v) { this.appsRowNextToCanvas = v; return this; }
             public Builder appsRowPageStripShown(boolean v) { this.appsRowPageStripShown = v; return this; }
+            public Builder surface(DockSurfaceSpec v) { this.surface = v; return this; }
             public Builder density(float v) { this.density = v; return this; }
             public Builder barHeightScale(float v) { this.barHeightScale = v; return this; }
             public Builder dockHorizontalInsetDp(int v) { this.dockHorizontalInsetDp = v; return this; }
+            public Builder iconDp(float v) { this.iconDp = v; return this; }
+            public Builder minSideInsetDp(float v) { this.minSideInsetDp = v; return this; }
+            public Builder alignToGridDp(float v) { this.alignToGridDp = v; return this; }
             public Builder configuredCornerRadiusDp(int v) { this.configuredCornerRadiusDp = v; return this; }
             public Builder appsRowEnabledPref(boolean v) { this.appsRowEnabledPref = v; return this; }
             public Builder azRowEnabledPref(boolean v) { this.azRowEnabledPref = v; return this; }
@@ -275,7 +431,10 @@ public final class DockLayoutPolicy {
 
         // Vertical paddings. Exactly preserves the previous top (6dp + 7dp*progress) plus a 1dp
         // bottom budget; without a preference store the padding sits at the full-progress value.
-        float paddingProgress = in.preferencesAvailable ? sizeProgress : 1f;
+        // With the one icon size (ADR 0020 §3) the capsule's padding follows the icon step, S to XL,
+        // not the retired dock height, so the capsule grows with its icon.
+        float paddingProgress = !in.preferencesAvailable ? 1f
+            : in.iconDp > 0f ? iconStepProgress(in.iconDp) : sizeProgress;
         int capsuleTotalPadding = capsuleTotalPaddingPx(paddingProgress, density);
         out.capsuleAppsTotalPaddingPx = capsuleTotalPadding;
         // Top space equals bottom padding plus the 3dp icon/A-Z indicator band. Together with the
@@ -290,13 +449,14 @@ public final class DockLayoutPolicy {
         out.defaultAppsBottomPaddingPx = Math.round(density * LEGACY_DEFAULT_BOTTOM_PADDING_DP);
         // The pair above is the legacy spacing of the dock's three rows on one sheet. It is no
         // longer any row's padding: it survives only as the baseline the icon's size is read out
-        // of ({@link #iconBaselinePx}), so a given preset draws exactly the icon it always drew.
+        // of ({@link #iconBaselinePx}), so a given preset draws exactly the icon it always drew in
+        // a shared row, and a lone row exactly the band it always had.
         int loneAirPx = loneRowAirPx(density);
         // The band the page ticks stand in is that side's air, not a band beside it. It used to
         // stack on top of the air, so the icon sat half a strip below the middle of what the two
         // hairlines enclose and the row read bottom-heavy. The strip draws inside the air now and
         // the row is symmetric about its icon on every edge it lies on.
-        int stripBandPx = in.appsRowPageStripShown ? PageTickStrip.bandPx(density) : 0;
+        int stripBandPx = in.appsRowPageStripShown ? stripBandPx(in.appsRowAlone, density) : 0;
         // Sharing, the row keeps the letters' crown on both sides — unless the ticks need more
         // than that, in which case their own band is the air on both sides and the icon sits in
         // the middle of it. Alone it keeps its sliver while it carries no ticks; with them it
@@ -306,7 +466,24 @@ public final class DockLayoutPolicy {
         int airPx = rowAirPx(in.appsRowAlone, in.appsRowPageStripShown,
             in.appsRowNextToCanvas, density);
         int tickSideAirPx = rowTickSideAirPx(in.appsRowAlone, in.appsRowPageStripShown, density);
+        // A style whose dashes float above the slab (the Glass tray) takes the strip out of the
+        // icons' air: the air on the ticks' side is the other side's, and the strip's band stands
+        // beyond it, outside the glass, so the icons sit in the middle of the slab with the ticks
+        // a small gap over its top edge. The band is still the row's, so the stack, the pager and
+        // the strip are sized exactly as before; only the glass starts lower (slabTopInsetPx).
+        boolean dashesAboveSlab = dashesAboveSlab(in);
+        // The slab starts the capsules' own air (PageTickStrip.SURFACE_AIR_DP) below them, not flush
+        // under the strip's band, where the band's thin air under the capsules crowded its edge.
+        // The air is the foot of the strip's own band, so everything that reads the band reads it.
+        int surfaceAirPx = dashesAboveSlab
+            ? PageTickStrip.surfaceExtraPx(stripBandPx, density) : 0;
+        stripBandPx += surfaceAirPx;
+        if (dashesAboveSlab) tickSideAirPx = airPx + stripBandPx;
+        out.surface = in.surface;
+        out.slabTopInsetPx = dashesAboveSlab && in.preferencesAvailable && in.appsRowEnabledPref
+            ? stripBandPx : 0;
         out.appsRowStripBandPx = stripBandPx;
+        out.appsRowStripAirPx = surfaceAirPx;
         out.appsTopPaddingPx = airPx;
         out.appsBottomPaddingPx = airPx;
         out.appsRowTickSideAirPx = tickSideAirPx;
@@ -334,17 +511,22 @@ public final class DockLayoutPolicy {
                 ? iconBaselinePx(capsule, in.barHeightScale, in.baseToolbarHeightPx, density,
                     in.additionalAppsBarHeightPx)
                 : 0;
-            out.appsRowIconPx = iconBaselinePx <= 0
-                ? 0 : dockIconSizePx(iconBaselinePx, out.iconScale, density);
+            // A row this layout puts away keeps the icon the half that shows it draws, so it comes
+            // back at its own size rather than growing into it at the settle. Its band stays zero.
+            out.appsRowIconPx = in.appsRowEnabledPref
+                ? rowIconPx(iconBaselinePx, out.iconScale, in.appsRowAlone, density)
+                : hiddenRowIconPx(in, density);
+            // The one icon size: the same icon on every design and style, with no scale limit
+            // between it and the row (ADR 0020 §3); the band below grows around it.
+            if (in.iconDp > 0f && in.appsRowEnabledPref)
+                out.appsRowIconPx = Math.round(in.iconDp * density);
             // The band a lying-down apps row claims, whichever edge it lies on: the icon and the
             // air either side of it, and nothing else. The dock's own height is that band while
             // the row is the dock's; a row standing along the top is the same band in another
-            // stack, and the dock collapses to nothing. Alone the row is still formed around the
-            // baseline rather than the icon, so P8's numbers are exactly what they were.
+            // stack, and the dock collapses to nothing. A lone row's icon is the baseline itself
+            // (see rowIconPx), so its band is the height each size has always given it.
             out.appsRowBandPx = iconBaselinePx <= 0
-                ? 0
-                : (in.appsRowAlone ? iconBaselinePx : out.appsRowIconPx)
-                    + airPx + tickSideAirPx;
+                ? 0 : out.appsRowIconPx + airPx + tickSideAirPx;
             // The dock's own row view is the band less the strip's share of it: the ticks stand
             // in the host beside the pager rather than inside it, and between them they are the
             // band. Nothing is reserved for the strip on top of the air.
@@ -356,8 +538,7 @@ public final class DockLayoutPolicy {
                 azRowEnabled, in.rowOverAz, density);
             out.azRowChinPaddingPx = AccessoryStackLayoutPolicy.computeAzRowChinPaddingPx(
                 azRowEnabled, in.rowUnderAz, density);
-            out.indicatorBandHeightPx = AccessoryStackLayoutPolicy.computePageIndicatorBandHeightPx(
-                appsRowEnabled && in.appsRowPageStripShown, density);
+            out.indicatorBandHeightPx = appsRowEnabled ? stripBandPx : 0;
             out.interRowGapPx = out.indicatorBandHeightPx;
         }
         // The box the icon is centred in: the band less the air on each side of it. Taken off the
@@ -366,6 +547,25 @@ public final class DockLayoutPolicy {
         // the strip's share of the air does not read as a shorter icon.
         out.appsRowBandHintPx = Math.max(0, out.appsRowBandPx - airPx - tickSideAirPx);
         out.appsBarHeightHintPx = appsRowEnabled ? out.appsRowBandHintPx : 0;
+
+        // The Search field, under the apps row on the same slab, with any design (#96). Its well keeps the air
+        // over the icons from the slab's lower edge, so the slab's outer padding is equal top and
+        // bottom; the row's own air under the icons is the gap between the icons and the well.
+        // Only on the dock's own row: a row on another edge, or no row, carries no field.
+        float reveal = Float.isNaN(in.promptFieldReveal)
+            ? 0f : Math.max(0f, Math.min(1f, in.promptFieldReveal));
+        if (appsRowEnabled && reveal > 0f && out.appsBarHeightPx > 0) {
+            int fieldPx = promptFieldHeightPx(density);
+            int padPx = promptFieldBottomPadPx(airPx, density);
+            int fullPx = fieldPx + padPx;
+            out.promptFieldFullBandPx = fullPx;
+            out.promptFieldBandPx = Math.round(fullPx * reveal);
+            out.promptFieldHeightPx = Math.min(out.promptFieldBandPx, Math.round(fieldPx * reveal));
+            out.promptFieldTopPadPx = 0;
+            out.promptFieldBottomPadPx = out.promptFieldBandPx - out.promptFieldHeightPx;
+            out.promptFieldWellGapPx = airPx;
+            out.promptFieldSideInsetPx = out.horizontalInsetPx + promptFieldSideInsetPx(density);
+        }
 
         // The apps rail.
         boolean railActive = in.appsOnRail && in.preferencesAvailable && in.appsRowEnabledPref;
@@ -381,16 +581,43 @@ public final class DockLayoutPolicy {
         // air either side of it, mirrored onto this axis (not the larger of the two, which left the
         // icons hard against the display edge). The floor is a column still worth aiming a thumb
         // at, which is what the air alone no longer guarantees.
+        int railIconPx = in.railIconDp > 0f ? Math.round(density * in.railIconDp)
+            : railIconSizePx(density);
         out.railWidthPx = out.railEdgeInsetPx
             + Math.max(Math.round(density * DOCK_RAIL_MIN_WIDTH_DP),
-                railIconSizePx(density) + 2 * loneAirPx);
+                railIconPx + 2 * loneAirPx);
 
         // The rail's own axis, so the vertical form of the pinned-apps row and the column it
         // stands in are sized from one place rather than each measuring its own icons.
         out.railBandPx = Math.max(0, out.railWidthPx - out.railEdgeInsetPx);
-        out.railIconSizePx = railIconSizePx(density);
+        out.railIconSizePx = railIconPx;
         out.railIconSpacingPx = railIconSpacingPx(density);
-        out.railSlotLengthPx = railSlotLengthPx(density);
+        out.railSlotLengthPx = railIconPx + 2 * out.railIconSpacingPx;
+        // The rail is a lone row standing up: its own air on all four sides.
+        out.railAirPx = loneAirPx;
+
+        // The width the row shares between its slots, and the icon one slot draws. On the dock the
+        // row stands in by the apps row's side inset; along the top by the plain one. A rail's slot is the rail's own icon. A row this layout puts away has the
+        // slot of the half that shows it, so it comes back at the size it settles at.
+        int contentInsetPx = capsule ? out.capsuleContentInsetPx : out.horizontalInsetPx;
+        out.appsRowEdgeInsetPx = appsRowSideInsetPx(contentInsetPx);
+        if (!in.appsRowOnEdge) out.appsRowEdgeInsetPx = sideInsetPx(in, out, capsule, density);
+        if (railActive) {
+            out.slotIconPx = out.railIconSizePx;
+        } else if (in.preferencesAvailable && !in.appsRowEnabledPref
+            && in.hiddenRowSlotIconPx >= 0) {
+            out.appsRowUsableWidthPx = Math.max(0, in.hiddenRowUsableWidthPx);
+            out.slotIconPx = in.hiddenRowSlotIconPx;
+        } else {
+            out.appsRowUsableWidthPx = in.rowWidthPx > 0
+                ? Math.max(0, in.rowWidthPx - 2 * out.appsRowEdgeInsetPx) : 0;
+            out.slotIconPx = in.iconDp > 0f
+                ? out.appsRowIconPx
+                : slotIconPx(out.appsRowIconPx, out.appsRowUsableWidthPx,
+                    in.slotCount, density);
+            out.iconsOverflow = in.iconDp > 0f
+                && overflows(out.slotIconPx, out.appsRowUsableWidthPx, in.slotCount, density);
+        }
 
         // The bar's own geometry owns this number in one place, for every edge and both styles;
         // the dock only asks what a compact row costs, because the lift it gives a bottom bar is
@@ -402,11 +629,79 @@ public final class DockLayoutPolicy {
     }
 
     /**
+     * Whether the pinned-apps row lying along the bottom stands alone on the dock's sheet, read
+     * off the resolved bottom stack ({@code EdgeStackPolicy.stack(layout, BOTTOM)}): no band
+     * beside it on the sheet but the extra keys.
+     *
+     * <p>The extra keys do not count. They are the Terminal's own and fold in and out with the
+     * swipe (ADR 0009), so counting them made the row a shared one on one half and a lone one on
+     * the other, and its icons shrank as the keys folded in. The row keeps the band it has
+     * without them — the same icon and the same air — and the dock grows by the keys' row
+     * instead.
+     */
+    public static boolean appsRowAloneOnDock(List<Element> bottomStack) {
+        boolean apps = false;
+        for (Element band : AccessoryStackLayoutPolicy.plankBands(bottomStack)) {
+            if (band == Element.APPS) apps = true;
+            else if (band != Element.EXTRA_KEYS) return false;
+        }
+        return apps;
+    }
+
+    /**
+     * Whether the page dashes stand above the slab rather than in the icons' top air: the style
+     * asks for it ({@link DockSurfaceSpec#dashesAboveSlab}) and the dashes stand over the icons
+     * anyway, which is the apps row lying on the dock as the band next to the canvas with its
+     * ticks shown ({@link PageTickStrip#ticksLeadRow}). Anywhere else the arrangement puts the
+     * ticks under the icons or beside another band, and the row keeps the plain layout.
+     */
+    public static boolean dashesAboveSlab(DockInputs in) {
+        return in.surface.dashesAboveSlab && in.appsRowPageStripShown && in.appsRowNextToCanvas
+            && !in.appsRowOnEdge;
+    }
+
+    /**
      * {@link #LONE_ROW_AIR_DP} in pixels: the air a pinned-apps row standing by itself keeps around
      * its icons and its ticks — above and below a row lying down, left and right of a rail.
      */
     public static int loneRowAirPx(float density) {
         return Math.round(Math.max(0f, density) * LONE_ROW_AIR_DP);
+    }
+
+    /** The Search field's view, px: its whole tap target. */
+    public static int promptFieldHeightPx(float density) {
+        return Math.round(Math.max(0f, density) * PROMPT_FIELD_HEIGHT_DP);
+    }
+
+    /** How far the field's well stands inside the field view, above and below it, px. */
+    public static int promptFieldWellInsetPx(float density) {
+        float d = Math.max(0f, density);
+        return Math.round(d * (PROMPT_FIELD_HEIGHT_DP - PROMPT_FIELD_WELL_DP) / 2f);
+    }
+
+    /**
+     * The slab's padding under the field view, px: what the air over the icons ({@code airPx})
+     * needs on top of the field's own inset around its well, so the well stands as far from the
+     * slab's lower edge as the icons do from its upper one.
+     */
+    public static int promptFieldBottomPadPx(int airPx, float density) {
+        return Math.max(0, airPx - promptFieldWellInsetPx(density));
+    }
+
+    /**
+     * The dock's apps row's side inset from the screen edge, on each side, for the content inset
+     * the row's style gives ({@code contentInsetPx}: the capsule's content inset, or the slab's
+     * margin docked). The row reads with more side padding than the A–Z row because its icons
+     * are space-between (half a slot of empty space at each edge), so the inset is trimmed ~18%
+     * to line the icons up with the letters' span.
+     */
+    public static int appsRowSideInsetPx(int contentInsetPx) {
+        return Math.round(contentInsetPx * 0.82f);
+    }
+
+    /** {@link #PROMPT_FIELD_SIDE_INSET_DP} in px. */
+    public static int promptFieldSideInsetPx(float density) {
+        return Math.round(Math.max(0f, density) * PROMPT_FIELD_SIDE_INSET_DP);
     }
 
     /**
@@ -429,6 +724,7 @@ public final class DockLayoutPolicy {
      * <p>A row standing alone keeps its sliver while it carries no ticks, so a plank of one bar is
      * the icon and as little as it can be. With ticks it matches their band here too: the sliver
      * alone set the icons against the rim across from the strip, and the row read bottom-heavy.
+     * That band is the lone one ({@link #LONE_ROW_STRIP_BAND_DP}), a size down from the strip's.
      */
     public static int rowAirPx(boolean alone, boolean pageStripShown, float density) {
         return rowAirPx(alone, pageStripShown, false, density);
@@ -445,7 +741,7 @@ public final class DockLayoutPolicy {
                                float density) {
         if (!alone && nextToCanvas) return sharedRowAirPx(density);
         if (alone) return Math.max(loneRowAirPx(density),
-            pageStripShown ? PageTickStrip.bandPx(density) : 0);
+            pageStripShown ? stripBandPx(true, density) : 0);
         return Math.max(sharedRowAirPx(density),
             pageStripShown ? PageTickStrip.bandPx(density) : 0);
     }
@@ -458,7 +754,39 @@ public final class DockLayoutPolicy {
      */
     public static int rowTickSideAirPx(boolean alone, boolean pageStripShown, float density) {
         int base = alone ? loneRowAirPx(density) : sharedRowAirPx(density);
-        return Math.max(base, pageStripShown ? PageTickStrip.bandPx(density) : 0);
+        return Math.max(base, pageStripShown ? stripBandPx(alone, density) : 0);
+    }
+
+    /**
+     * The band a lying-down row's page ticks stand in: the strip's own while the row shares its
+     * container, {@link #LONE_ROW_STRIP_BAND_DP} while it stands alone.
+     */
+    public static int stripBandPx(boolean alone, float density) {
+        return alone ? Math.round(Math.max(0f, density) * LONE_ROW_STRIP_BAND_DP)
+            : PageTickStrip.bandPx(density);
+    }
+
+    /**
+     * The pinned icon a row lying down draws from its preset's baseline. Sharing its container the
+     * row's band is formed around the icon, a fill ratio of the baseline. Alone, the band is the
+     * baseline itself, the height every size has always given a lone bar, and the icon fills it:
+     * a fill ratio there left a tall bar around a small icon. Width still has the last word
+     * ({@link #slotFitIconPx}).
+     */
+    private static int rowIconPx(int baselinePx, float iconScale, boolean alone, float density) {
+        if (baselinePx <= 0) return 0;
+        return alone ? baselinePx : dockIconSizePx(baselinePx, iconScale, density);
+    }
+
+    /**
+     * The icon of a pinned-apps row this place's layout puts away: exactly the one the half that
+     * shows it draws there at rest ({@link #iconPxForScale}, from {@link
+     * DockInputs#hiddenRowAsShown}), or none while no half shows the row.
+     */
+    private static int hiddenRowIconPx(DockInputs in, float density) {
+        if (Float.isNaN(in.hiddenRowBarHeightScale)) return 0;
+        return iconPxForScale(in.hiddenRowCapsule, in.hiddenRowAlone,
+            in.hiddenRowBarHeightScale, in.baseToolbarHeightPx, density);
     }
 
     /**
@@ -494,11 +822,69 @@ public final class DockLayoutPolicy {
         return Math.max(1, Math.min(iconPx, slotPx - loneRowAirPx(density)));
     }
 
+    /** Where {@code iconDp} stands between the smallest and the largest icon step, 0 to 1. */
+    static float iconStepProgress(float iconDp) {
+        float s = com.termux.app.place.layout.IconSize.S.dp;
+        float xl = com.termux.app.place.layout.IconSize.XL.dp;
+        return Math.max(0f, Math.min(1f, (iconDp - s) / (xl - s)));
+    }
+
+    /** The least gap between two pinned icons of the one icon size (spec §8a). */
+    public static final float MIN_ICON_GAP_DP = 4f;
+    /** The least side inset of a Docked (full-width) dock, from the screen edge (spec §8a). */
+    public static final float DOCKED_MIN_SIDE_INSET_DP = 16f;
+
+    /**
+     * The row's side inset under the spec §8a rule: the design's own, but never less than the
+     * least inset from the screen edge; on the grid's margin when the row holds as many slots as
+     * the grid has columns. A Floating capsule's own inset already stands between the screen
+     * edge and the row, so it counts toward the least.
+     */
+    private static int sideInsetPx(DockInputs in, DockLayout.Builder out, boolean capsule,
+                                   float density) {
+        // The row is not inside the capsule's glass: it stands in the row stack beside it, as
+        // wide as the screen, and the view applies this inset from the screen edge
+        // (DockLayout#appsRowSideInsetPx, TermuxActivity#applyDockRowHorizontalInsets). So nothing
+        // of the capsule's own margin counts toward the least.
+        int fromEdge = 0;
+        int least = Math.max(0, Math.round(in.minSideInsetDp * density) - fromEdge);
+        // On the grid's column centres: the grid shares its width less the gaps between its
+        // columns, so its column pitch is a column and a gap; slots of that pitch start half a
+        // gap outside the grid's margin (WidgetGridMetrics.GAP_DP). The icon, centred in its
+        // slot, still stands well inside the margin.
+        if (in.alignToGridDp > 0f)
+            return Math.max(0, Math.round(in.alignToGridDp * density)
+                - Math.round(com.termux.app.launcher.widget.WidgetGridMetrics.GAP_DP * density) / 2
+                - fromEdge);
+        return Math.max(out.appsRowEdgeInsetPx, least);
+    }
+
+    /**
+     * Whether {@code slotCount} icons of {@code iconPx} cannot stand in {@code usableWidthPx}
+     * with the least gap between them: the row shares its width evenly between its slots, each
+     * icon centred in its own, so two neighbours stand one slot less one icon apart. A slot
+     * narrower than the icon and that gap would clip or crowd it. Such a row is reported, never
+     * overflowed.
+     */
+    public static boolean overflows(int iconPx, int usableWidthPx, int slotCount, float density) {
+        if (usableWidthPx <= 0 || slotCount <= 0) return false;
+        int gapPx = Math.round(MIN_ICON_GAP_DP * Math.max(0f, density));
+        return usableWidthPx / slotCount - iconPx < gapPx;
+    }
+
+    /**
+     * The icon one slot of a row lying down draws: {@code iconPx} held to its slot
+     * ({@link #slotFitIconPx}). A row with no width yet is not held at all.
+     */
+    public static int slotIconPx(int iconPx, int usableWidthPx, int slotCount, float density) {
+        return slotFitIconPx(iconPx, usableWidthPx, Math.max(1, slotCount), density);
+    }
+
     /**
      * The shortest box a pinned-apps row lying down is ever handed: its smallest icon,
-     * {@link #MIN_DOCK_ICON_DP}. The row's box is its icon (or, alone, the baseline the icon is a
-     * share of), so a row that asks for more than this before it renders refuses sizes the dock
-     * really gives it — Docked at the bottom of the size stretch is a 21dp box.
+     * {@link #MIN_DOCK_ICON_DP}. The row's box is its icon, so a row that asks for more than this
+     * before it renders refuses sizes the dock really gives it — Docked sharing its container at
+     * the bottom of the size stretch is a 21dp box.
      */
     public static int minRowContentPx(float density) {
         return Math.round(Math.max(0f, density) * MIN_DOCK_ICON_DP);
@@ -542,20 +928,88 @@ public final class DockLayoutPolicy {
     }
 
     /**
-     * The pinned icon a stored dock size draws, lying down, with no tuning drag on top: exactly
-     * the {@link DockLayout#appsRowIconPx} {@link #compute} gives for that scale. The dock's band
-     * is this icon and its air, so it is the one figure the size control moves.
+     * The length of a rail holding {@code pinCount} pins and, after them, the
+     * {@code mostUsedCount} apps of the most-used page: one slot each, end to end.
      */
-    public static int iconPxForScale(boolean capsule, float barHeightScale,
-                                     int baseToolbarHeightPx, float density) {
-        int baselinePx = iconBaselinePx(capsule, barHeightScale, baseToolbarHeightPx, density, 0);
-        return baselinePx <= 0 ? 0 : dockIconSizePx(baselinePx,
-            iconScaleFor(capsule, styleProgress(capsule, barHeightScale)), density);
+    public static int railContentLengthPx(int pinCount, int mostUsedCount, int slotLengthPx) {
+        return (Math.max(0, pinCount) + Math.max(0, mostUsedCount)) * Math.max(0, slotLengthPx);
     }
 
-    /** As {@link #iconPxForScale(boolean, float, int, float)} on the shipped extra-keys row. */
-    public static int iconPxForScale(boolean capsule, float barHeightScale, float density) {
-        return iconPxForScale(capsule, barHeightScale, baseToolbarHeightPx(density), density);
+    /**
+     * How a rail stands in the band its side stack leaves it (the stack's length less its own
+     * padding, which is where the side stack already ends above a bottom stack it overlays, and
+     * less the rail's own air). Every pin stands in one column, the most-used apps after them;
+     * the band shows as many whole slots as it holds and the rest are reached by scrolling.
+     *
+     * <p>A rail that scrolls stands only those whole slots long, so at rest no icon is cut at the
+     * end of it; the band's leftover, under one slot, stays empty past its end. A rail that fits
+     * keeps the whole band. Either way nothing it draws reaches past the band, which is what put
+     * an icon under the A&#8211;Z card when the column was paged by a length it had outgrown.
+     *
+     * @param bandLengthPx    the band along the side, the rail's own air already taken off
+     * @param contentLengthPx the column's whole length, {@link #railContentLengthPx}
+     * @param slotLengthPx    one slot's pitch, {@link #railSlotLengthPx}
+     */
+    @NonNull
+    public static RailFit railFit(int bandLengthPx, int contentLengthPx, int slotLengthPx) {
+        int band = Math.max(0, bandLengthPx);
+        int content = Math.max(0, contentLengthPx);
+        int slot = Math.max(0, slotLengthPx);
+        boolean scrolls = content > band;
+        int bandSlots = slot == 0 ? 0 : band / slot;
+        int contentSlots = slot == 0 ? 0 : (content + slot - 1) / slot;
+        int visible = Math.min(bandSlots, contentSlots);
+        // A band shorter than one slot still shows what it can of the first, and scrolls.
+        int viewport = scrolls && bandSlots > 0 ? bandSlots * slot : band;
+        return new RailFit(content, visible, viewport, scrolls);
+    }
+
+    /** {@link #railFit}'s answer. */
+    public static final class RailFit {
+        /** The column's whole length: one slot per pin and per most-used app. */
+        public final int contentLengthPx;
+        /** The whole slots on show at rest; never more than the column holds. */
+        public final int visibleSlots;
+        /** How long the rail's scroll stands: whole slots while it scrolls, else the band. */
+        public final int viewportLengthPx;
+        /** Whether the column is longer than the band, so the rest is reached by scrolling. */
+        public final boolean scrolls;
+
+        RailFit(int contentLengthPx, int visibleSlots, int viewportLengthPx, boolean scrolls) {
+            this.contentLengthPx = contentLengthPx;
+            this.visibleSlots = visibleSlots;
+            this.viewportLengthPx = viewportLengthPx;
+            this.scrolls = scrolls;
+        }
+
+        /** How far the column travels under the scroll; 0 when it fits. */
+        public int scrollRangePx() {
+            return Math.max(0, contentLengthPx - viewportLengthPx);
+        }
+    }
+
+    /**
+     * The pinned icon a stored dock size draws, lying down, with no tuning drag on top: exactly
+     * the {@link DockLayout#appsRowIconPx} {@link #compute} gives for that scale and the same
+     * {@code alone} ({@link DockInputs#appsRowAlone}). The dock's band is this icon and its air, so
+     * it is the one figure the size control moves. A lone row's icon is the larger of the two at
+     * every size, since it fills the band a shared row only takes a share of.
+     */
+    public static int iconPxForScale(boolean capsule, boolean alone, float barHeightScale,
+                                     int baseToolbarHeightPx, float density) {
+        int baselinePx = iconBaselinePx(capsule, barHeightScale, baseToolbarHeightPx, density, 0);
+        return rowIconPx(baselinePx,
+            iconScaleFor(capsule, styleProgress(capsule, barHeightScale)), alone, density);
+    }
+
+    /**
+     * As {@link #iconPxForScale(boolean, boolean, float, int, float)} on the shipped extra-keys
+     * row.
+     */
+    public static int iconPxForScale(boolean capsule, boolean alone, float barHeightScale,
+                                     float density) {
+        return iconPxForScale(capsule, alone, barHeightScale, baseToolbarHeightPx(density),
+            density);
     }
 
     /** {@link #BASE_TOOLBAR_HEIGHT_DP} in pixels. */
@@ -573,15 +1027,15 @@ public final class DockLayoutPolicy {
 
     /**
      * The highest stored dock size the icon still answers to, per style. Floating's curve runs to
-     * the top of the window; Docked's runs one notch ahead of it and reaches its cap before the
-     * window does, so its last stretch is a dead band unless the controls stop here.
+     * the top of the stored range; Docked's runs one notch ahead of it and reaches its own cap
+     * first, so its last stretch is a dead band unless the controls stop here.
      */
     public static float maxUsefulScale(boolean capsule) {
-        if (capsule)
-            return SIZE_PROGRESS_MAX_SCALE;
+        float progress = capsule
+            ? SIZE_PROGRESS_CEILING
+            : DEFAULT_DOCK_SIZE_MAX_PROGRESS - DEFAULT_DOCK_SIZE_PRESET_SHIFT;
         return SIZE_PROGRESS_MIN_SCALE
-            + (DEFAULT_DOCK_SIZE_MAX_PROGRESS - DEFAULT_DOCK_SIZE_PRESET_SHIFT)
-            * (SIZE_PROGRESS_MAX_SCALE - SIZE_PROGRESS_MIN_SCALE);
+            + progress * (SIZE_PROGRESS_MAX_SCALE - SIZE_PROGRESS_MIN_SCALE);
     }
 
     /** A stored dock size held to the stretch where the icon follows it. */
@@ -595,13 +1049,13 @@ public final class DockLayoutPolicy {
      * preset that draws that icon is the answer before anything else, so a control brought back
      * to a preset's icon stores the preset itself; otherwise the smallest scale that draws it.
      */
-    public static float scaleForIconPx(boolean capsule, int iconPx, int baseToolbarHeightPx,
-                                       float density) {
+    public static float scaleForIconPx(boolean capsule, boolean alone, int iconPx,
+                                       int baseToolbarHeightPx, float density) {
         float min = minUsefulScale();
         float max = maxUsefulScale(capsule);
         for (float preset : SIZE_PRESETS) {
             if (preset >= min && preset <= max
-                && iconPxForScale(capsule, preset, baseToolbarHeightPx, density) == iconPx)
+                && iconPxForScale(capsule, alone, preset, baseToolbarHeightPx, density) == iconPx)
                 return preset;
         }
         int steps = Math.max(1, Math.round((max - min) / ICON_SEARCH_STEP_SCALE));
@@ -610,7 +1064,7 @@ public final class DockLayoutPolicy {
         for (int i = 0; i <= steps; i++) {
             float scale = min + (max - min) * i / steps;
             int diff = Math.abs(
-                iconPxForScale(capsule, scale, baseToolbarHeightPx, density) - iconPx);
+                iconPxForScale(capsule, alone, scale, baseToolbarHeightPx, density) - iconPx);
             if (diff < bestDiff) {
                 bestDiff = diff;
                 best = scale;
@@ -620,9 +1074,13 @@ public final class DockLayoutPolicy {
         return best;
     }
 
-    /** As {@link #scaleForIconPx(boolean, int, int, float)} on the shipped extra-keys row. */
-    public static float scaleForIconPx(boolean capsule, int iconPx, float density) {
-        return scaleForIconPx(capsule, iconPx, baseToolbarHeightPx(density), density);
+    /**
+     * As {@link #scaleForIconPx(boolean, boolean, int, int, float)} on the shipped extra-keys
+     * row.
+     */
+    public static float scaleForIconPx(boolean capsule, boolean alone, int iconPx,
+                                       float density) {
+        return scaleForIconPx(capsule, alone, iconPx, baseToolbarHeightPx(density), density);
     }
 
     /** The progress a style's icon curve reads: its own window, or Docked's shifted one. */
@@ -632,8 +1090,9 @@ public final class DockLayoutPolicy {
 
     /**
      * The row content an icon is a fill ratio of, for a stored size: the preset's baseline band
-     * less the legacy paddings. Shared by {@link #compute} and {@link #iconPxForScale} so the
-     * dock and its size control can never disagree about the icon.
+     * less the legacy paddings. A lone row's icon is all of it ({@link #rowIconPx}). Shared by
+     * {@link #compute} and {@link #iconPxForScale} so the dock and its size control can never
+     * disagree about the icon.
      */
     private static int iconBaselinePx(boolean capsule, float barHeightScale,
                                       int baseToolbarHeightPx, float density,
@@ -745,10 +1204,14 @@ public final class DockLayoutPolicy {
         return Math.round(basePx + encroachmentPx);
     }
 
-    /** The stored size preset normalized into 0..1. */
+    /**
+     * The stored size preset normalized into the preset window, 0..1 inside it and on up to
+     * {@link #SIZE_PROGRESS_CEILING} above it.
+     */
     public static float sizeProgress(float barHeightScale) {
-        return Math.max(0f, Math.min(1f, (barHeightScale - SIZE_PROGRESS_MIN_SCALE)
-            / (SIZE_PROGRESS_MAX_SCALE - SIZE_PROGRESS_MIN_SCALE)));
+        return Math.max(0f, Math.min(SIZE_PROGRESS_CEILING,
+            (barHeightScale - SIZE_PROGRESS_MIN_SCALE)
+                / (SIZE_PROGRESS_MAX_SCALE - SIZE_PROGRESS_MIN_SCALE)));
     }
 
     /** The default dock's shifted progress, which runs one preset notch above the capsule's. */

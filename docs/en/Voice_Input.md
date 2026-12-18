@@ -1,18 +1,22 @@
 # Voice input
+<!-- asked: how do i make my speech turn into text | i spoke but nothing got typed | switch speech engine -->
 
 Voice input turns speech into text on the phone. What you say collects in a small card, at the top
 right until you move it; nothing is typed while you speak. When you stop, you decide what happens to
 the text: type it once at the cursor, copy it, or throw it away.
 
-There are two engines, chosen in **Settings → Keyboard → Voice input → Speech engine**.
+There are three engines, chosen in **Settings → Keyboard & input → Voice input → Speech engine**.
 **On-device** runs a speech model you download (Whisper or Parakeet) in the launcher's own AI
-runtime, and the audio never leaves the phone. **Android system** hands the microphone to the
-phone's own recognizer, which types its result straight away. Until you choose, the launcher uses
-**Android system** and switches to **On-device** by itself once a speech model is installed.
+runtime, and the audio never leaves the phone. **Groq** (this fork only) uses the same card, but
+each phrase is transcribed by Groq's Whisper; see [Groq](#groq). **Android system** hands the
+microphone to the phone's own recognizer, which types its result straight away. Until you choose,
+the launcher uses **Android system** and switches to **On-device** by itself once a speech model
+is installed.
 
 ## Quick start
+<!-- asked: how do i start speaking to type | i swiped enter but the mic never turned on | install speech model -->
 
-1. Open **Settings → On-device AI → Model centre → Get models → Speech** (or the **Voice typing**
+1. Open **Settings → AI features → On-device AI → Model centre → Get models → Speech** (or the **Voice typing**
    row on the **Functions** segment) and install a speech model. See [Speech models](#speech-models).
 2. Swipe up on the built-in keyboard's Enter key and speak. Allow the microphone the first time.
 3. Tap **Pause** on the card, or just stop talking; after **Stop after silence** (5 s by default)
@@ -20,6 +24,7 @@ phone's own recognizer, which types its result straight away. Until you choose, 
 4. Tap **Insert** to type the text at the cursor, or **Copy**.
 
 ## Starting a dictation
+<!-- asked: how do i add a dictate button to the dock | the dictate key does nothing on my home screen | swipe up on enter -->
 
 - **The voice key** is the swipe up on Enter on the built-in [keyboard](Keyboard.md). A swipe
   starts a dictation; a second swipe pauses it. Swiping up and holding opens Android's **Choose
@@ -27,18 +32,19 @@ phone's own recognizer, which types its result straight away. Until you choose, 
   keyboard stops it.
 - **The Dictate key**, `tool:voice.dictate` (**Dictate**), starts or stops a dictation on Home,
   Terminal and Display, with the keyboard up, down, or not the launcher's at all. It is not on the
-  row out of the box; add it from **Settings → Keyboard → Terminal extra keys**.
+  row out of the box; add a **Dictate** button to the Dock in edit mode.
 - **The Android recognizer.** With **Speech engine** set to **Android system**, both keys open the
   phone's recognizer and its result is typed directly, without the card. The on-device engine also
   falls back to it, with a one-line notice, when it cannot start: no speech model, the microphone
-  refused, or the runtime refusing the model. With a Groq key set up, the recognizer's place is
-  taken by [Groq dictation](Voice_Dictation.md).
+  refused, or the runtime refusing the model. The Groq engine falls back the same way when Groq is
+  not set up as the remote model.
 
 Leaving the app stops listening. The text heard so far stays in the card.
 
 ## The dictation card
+<!-- asked: how do i fix a wrong word in the card | i tapped x and my text disappeared | move the dictation card -->
 
-The card sits under the status bar, in the same corner on Home, Terminal and Display. It is whole
+The card sits at the top of the screen, in the same place on Home and Workspaces. It is whole
 from the start, in three parts.
 
 **The strip** on top holds:
@@ -55,6 +61,11 @@ from the start, in three parts.
 **The text** shows up to seven lines, the oldest scrolling off the top (fewer where there is less
 room). A soft bar stands in for a phrase while it transcribes. Text as heard, while a cleanup is
 still to come or after undo, is *italic* and dimmer; cleaned text is upright.
+
+**Tap the text to fix a word** before you use it. A cursor appears where you tapped and the
+keyboard types into the card; press Enter or tap outside the text when you are done. Tapping while
+the card listens pauses it, and an edit made before the cleanup lands keeps your text as it is.
+**Undo** takes you back to the text before your edit.
 
 **The control bar** is there from the start:
 
@@ -77,6 +88,7 @@ their own spot. **Double-tap the strip** to put it back in the top right corner.
 card grows upward.
 
 ### Where Insert types
+<!-- asked: how do i choose where insert puts my text | insert copied my text instead of typing it | insert text location -->
 
 In this order, on the place you are looking at:
 
@@ -90,32 +102,43 @@ In this order, on the place you are looking at:
 On **Home** with no search or field open, nothing takes typing, so the text is copied instead.
 
 ## Cleanup
+<!-- asked: how do i turn off cleanup for dictation | cleanup changed words i actually wanted to keep | dictation cleanup settings -->
 
-Cleanup is one pass a chat model makes over the whole dictation once it stops. It fixes
-punctuation, capitals, fillers and grammar, and resolves self-corrections ("at five, no, six"
-becomes "at six"). Changed and added words show in the accent colour and removed words struck
-through; **Insert** and **Copy** use the plain cleaned text.
+Cleanup removes hesitations like "uh" and "um" on its own, then rewrites only the sentences that
+need it (a stumble, a self-correction, a spoken list) and leaves the rest exactly as you said it.
+It writes in the language you spoke and keeps your spelling. A dictation with nothing to fix is
+kept as heard. Where it rewrites, it reads the passage and writes what you meant: misheard words replaced from context, broken sentences
+put back together, run-ons split, fillers removed and self-corrections resolved ("at five, no,
+six" becomes "at six"). It keeps your points and adds nothing you did not say. Changed and added
+words show in the accent colour and removed words struck through; **Insert** and **Copy** use the
+plain cleaned text.
 
-The settings are in the **Dictation cleanup** group of **Settings → Keyboard → Voice input**:
+The settings are in the **Dictation cleanup** group of **Settings → Keyboard & input → Voice input**:
 
 | Setting | Choices | Default |
 | --- | --- | --- |
 | **Clean up dictation** | on or off | on |
 | **Cleanup model** | Opens the **Tidy dictation** picker: **Automatic**, an installed model, a **Remote** model, or **Raw text** (no model) | Automatic |
-| **Cleanup level** | **Light: punctuation, fillers and grammar, in your words. Runs on this phone.** or **Polished: also paragraphs and lists. Uses your remote model when one is set up.** | Polished |
+| **Cleanup level** | **Light**: one cleaned-up paragraph. **Polished**: also paragraphs and lists | Polished |
 | **Cleanup details** | What cleanup does, and shell commands | |
 
 **Automatic** uses Gemma 4 E2B, then E4B, then raw text. On a phone with 6 GB of RAM or less it
 means **Raw text**. The model loads while you speak, so the pass at the end does not wait for it.
-**Polished** uses the [remote model](On_Device_AI.md#remote-model) whenever one is set up, and the
-cleanup model otherwise. A Polished result's line breaks are pasted only into programs that accept
-bracketed paste; elsewhere they are joined with spaces.
+When cleanup runs on the phone's graphics chip or a remote model, it also tidies your words at
+natural pauses while you talk, so your cleaned text is ready a moment after you stop. The card
+shows what you said until then.
+Both levels use the cleanup model. That is the [remote model](On_Device_AI.md#remote-model) when
+you pick it, when **Automatic** meets a remote model set to **Prefer remote**, or when a remote
+model set to **Only when no local model fits** steps in for a local model with no room. A Polished
+result's line breaks are pasted only into programs that accept bracketed paste; elsewhere they are
+joined with spaces.
 
 The text is **Kept as heard** when the dictation has fewer than 4 words, when it is a spoken
 command, when the model's answer looks like a reply instead of a cleanup (or drops most of your
 words), when the model takes too long or cannot load, or when the dictation ended on a failure.
 
 ## Spoken commands
+<!-- asked: how do i say a linux command out loud | my spoken command was typed as normal words | voice command list -->
 
 A dictation that starts with a command name is written as a command by fixed rules, with no model,
 whether cleanup is on or off. The strip says **Cleaned up** and **Undo** takes it back.
@@ -141,6 +164,7 @@ whether cleanup is on or off. The strip says **Cleaned up** and **Undo** takes i
   are not converted.
 
 ## Speech models
+<!-- asked: how do i download a speech model | the speech model download keeps failing | choose speech model -->
 
 | Model | Languages | Download | Suggested RAM | Window |
 | --- | --- | ---: | ---: | --- |
@@ -156,14 +180,41 @@ whether cleanup is on or off. The strip says **Cleaned up** and **Undo** takes i
   quietest moment and carries on as the next.
 - Whisper opens an install sheet for the size, the language and the window; Parakeet installs as it
   is. The first speech model to finish becomes the one in use. With several installed, choose with
-  **Use for…** in the Model centre, or **Settings → Keyboard → Voice input → Speech model**, which
+  **Use for…** in the Model centre, or **Settings → Keyboard & input → Voice input → Speech model**, which
   also offers **Change window** and **Unload after idle** (2 minutes by default).
-- **Voice language** (Speech group) applies to the multilingual Whisper models only. **Auto** takes
-  the keyboard layout's language, then the phone's. Parakeet detects the language itself.
+- **Voice language** (Speech group) applies to the multilingual Whisper models only.
+  **Auto-detect** listens to your first phrase and keeps that language for the rest of the
+  dictation. Until it is sure, it uses your keyboard layout's language, then your phone's. When it
+  hears a language other than those, the card names it beside Listening. Parakeet detects the
+  language itself.
+
+## Groq
+
+*This fork only.* With **Speech engine** on **Groq**, nothing is downloaded: each phrase the card
+cuts at a pause is sent to Groq's `whisper-large-v3-turbo` as it ends, so the card fills while you
+talk, as with an on-device model. Everything after transcription is the same: the card, cleanup,
+spoken commands, **Insert** and **Copy**.
+
+1. Open **Settings → On-device AI → Remote model**, choose **Groq** and paste a
+   [Groq API key](https://console.groq.com/keys). That one key serves dictation and, when you pick
+   the remote model for it, cleanup.
+2. Set **Speech engine** to **Groq**. Choosing it before the key is stored opens the Remote model
+   screen instead.
+
+- **Voice language** works as for multilingual Whisper: a language you choose is sent with every
+  phrase; **Auto-detect** lets Groq name the language of the first phrase and keeps it.
+- Phrases are cut at the **Phrase pause** and at most every 30 s. Each phrase is one request, and
+  Groq bills a request as at least 10 s of audio, so short phrases spend more of a free plan's
+  allowance than their length.
+- Your audio leaves the phone for Groq, phrase by phrase. The recording is never kept: each
+  phrase's file is deleted once it is sent.
+- When Groq refuses (a rejected key, a rate limit) or cannot be reached, the dictation stops and
+  the card names the reason; text already heard stays in the card.
 
 ## Listening settings
+<!-- asked: how do i make it stop listening after silence | it hears the tv when i am talking | mic sensitivity setting -->
 
-In the **Listening** group of **Settings → Keyboard → Voice input**:
+In the **Listening** group of **Settings → Keyboard & input → Voice input**:
 
 | Setting | Choices | Default |
 | --- | --- | --- |
@@ -178,6 +229,7 @@ haptic setting. The screen stays on while the card is up, until the waiting text
 alone for 3 minutes.
 
 ## From the terminal: `tai transcribe`
+<!-- asked: how do i transcribe an audio file from terminal | tai transcribe says no speech model configured | tai transcribe command -->
 
 `tai transcribe` runs the speech model voice input uses on a file. It prints the text as heard, with
 no cleanup and no command formatting:
@@ -194,6 +246,7 @@ Input is a WAV file (16 kHz mono 16-bit preferred; other rates are resampled) or
 to lean towards. It runs on the CPU and never waits behind a chat generation.
 
 ## The API: `/v1/audio/transcriptions`
+<!-- asked: how do i use the transcription api with curl | the api returned stt model not configured | audio transcriptions api -->
 
 The same route serves `tai transcribe`, curl and OpenAI clients: OpenAI's multipart form with
 `file`, `model`, `language`, `prompt` and `response_format` (`json`, `text` or `verbose_json`).

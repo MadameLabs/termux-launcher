@@ -42,6 +42,9 @@ public class TermuxInAppKeyboardLayoutLoaderTest {
     public void setUp() throws Exception {
         mContext = RuntimeEnvironment.getApplication();
         mLayoutFile = new File(temporaryFolder.newFolder("keyboard"), "layout.xml");
+        // Under Trmx a layout file is the keyboard only when Custom is chosen.
+        com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences.build(mContext, false)
+            .getSharedPreferences().edit().putString(TrmxKeyboardLayout.KEY, TrmxKeyboardLayout.CUSTOM).commit();
         mErrors = new ArrayList<>();
         mLoader = new TermuxInAppKeyboardLayoutLoader(
             mContext, mLayoutFile, Runnable::run, Runnable::run,
@@ -56,9 +59,38 @@ public class TermuxInAppKeyboardLayoutLoaderTest {
         mLoader.recheck(delivered::add);
 
         assertEquals(1, delivered.size());
-        assertEquals("QWERTY (Termux Launcher)", delivered.get(0).name);
+        assertEquals("the bundled Trmx layout", 4, delivered.get(0).rows.size());
         assertEquals(4, delivered.get(0).rows.size());
         assertTrue(mErrors.isEmpty());
+    }
+
+    @Test
+    public void aPadFileReplacesThePadAndItsRemovalBringsTheBundledPadBack() throws Exception {
+        List<KeyboardData> delivered = new ArrayList<>();
+        mLoader = new TermuxInAppKeyboardLayoutLoader(
+            mContext, mLayoutFile, TermuxInAppKeyboard.padResId(TermuxInAppKeyboard.LAYOUT_SYMBOLS),
+            Runnable::run, Runnable::run,
+            new LayoutModifier.LayoutOptions(true, false, true),
+            (diagnostic, userMessage) -> mErrors.add(diagnostic));
+        write("<keyboard name='mine' bottom_row='false'><row><key c='z'/></row></keyboard>");
+
+        mLoader.recheck(delivered::add);
+        assertEquals('z', delivered.get(0).rows.get(0).keys.get(0).keys[0].getChar());
+
+        assertTrue(mLayoutFile.delete());
+        mLoader.recheck(delivered::add);
+        assertEquals(2, delivered.size());
+        // The bundled #+= pad: @ first.
+        assertEquals('@', delivered.get(1).rows.get(0).keys.get(0).keys[0].getChar());
+        assertTrue(mErrors.isEmpty());
+    }
+
+    @Test
+    public void everyPadHasABundledFallback() {
+        for (String pad : new String[] {TermuxInAppKeyboard.LAYOUT_NUMERIC,
+                TermuxInAppKeyboard.LAYOUT_GREEK_MATH, TermuxInAppKeyboard.LAYOUT_FULL,
+                TermuxInAppKeyboard.LAYOUT_SYMBOLS})
+            assertTrue(pad, TermuxInAppKeyboard.padResId(pad) != 0);
     }
 
     @Test
@@ -77,7 +109,7 @@ public class TermuxInAppKeyboardLayoutLoaderTest {
         mLoader.recheck(delivered::add);
 
         assertEquals(1, delivered.size());
-        assertEquals("QWERTY (Termux Launcher)", delivered.get(0).name);
+        assertEquals("the bundled Trmx layout", 4, delivered.get(0).rows.size());
         assertEquals(1, mErrors.size());
         assertTrue(mErrors.get(0).contains("exceeds"));
     }

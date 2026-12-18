@@ -235,14 +235,57 @@ public final class GlassInk {
         int seed = ink.polarity() == ChromeInk.Polarity.DARK_INK ? darkInk : paleInk;
         // Through the ink, not the raw cache: it maps the rect into root space as onGlass did, so
         // the two share the band's one sample, and it holds the ink to the user's legibility level.
-        int backdrop = ink.backdropUnder(band, screenRect, dim, Color.TRANSPARENT);
+        // The face is the glass the band stands on where one was told (the A-Z strip on the
+        // dock's), else the wallpaper under the dim.
+        int backdrop = ink.faceUnder(band, screenRect);
         return OnGlass.resolveBare(backdrop, seed, ink.target(target));
+    }
+
+    /**
+     * The ink for labels whose colour is the theme's, on the face they really stand on
+     * ({@link ChromeInk#faceUnder}): {@code themeInk} itself wherever it already clears
+     * {@code target}; otherwise the nearest tone of it that does, on whichever side of the face
+     * reads (dark on a pale face, pale on a dark one), and black or white at worst. The extra keys.
+     *
+     * @param target the tier the labels are held to, at the user's legibility level already
+     */
+    @ColorInt
+    public static int faceInk(@ColorInt int face, @ColorInt int themeInk, double target) {
+        return OnGlass.resolveBare(OnGlass.opaque(face), OnGlass.opaque(themeInk), target, null).ink;
     }
 
     // ---------------------------------------------------------------- the halo
 
     /** The halo under a pale glyph: the desaturated near-black both rails have always stroked with. */
     public static final int HALO_DARK = 0xFF1A1F2A;
+
+    /** The halo's alpha under a resting and under a focused glyph before any backdrop is measured. */
+    public static final int HALO_UNMEASURED_ALPHA = 195;
+    public static final int HALO_UNMEASURED_FOCUS_ALPHA = 215;
+
+    /** The halo stroke's width: the A-Z bar's, drawn under every floating glyph. */
+    public static final float HALO_STROKE_DP = 1.4f;
+
+    /** How strong the faint shadow under a floating glyph is. */
+    public static final int FLOATING_SHADOW_ALPHA = 0x40;
+
+    /**
+     * The faint shadow under a glyph floating over content nothing has measured: the side of the
+     * glyph's ink away from it, so a dark halo never sits under dark ink — pale ink takes
+     * {@link #HALO_DARK}, dark ink takes {@link #HALO_PALE}.
+     */
+    @ColorInt
+    public static int floatingShadow(@ColorInt int glyphInk) {
+        int seed = SchemeTone.tone(glyphInk | 0xFF000000) >= 50d ? HALO_DARK : HALO_PALE;
+        return (seed & 0x00FFFFFF) | (FLOATING_SHADOW_ALPHA << 24);
+    }
+
+    /** The halo of a glyph over content nothing has measured: what the A-Z row starts with. */
+    @ColorInt
+    public static int unmeasuredHalo(boolean focused) {
+        return (HALO_DARK & 0x00FFFFFF)
+            | ((focused ? HALO_UNMEASURED_FOCUS_ALPHA : HALO_UNMEASURED_ALPHA) << 24);
+    }
 
     /**
      * The halo under a dark glyph: {@link #HALO_DARK}'s mirror, the same faint blue cast so the two

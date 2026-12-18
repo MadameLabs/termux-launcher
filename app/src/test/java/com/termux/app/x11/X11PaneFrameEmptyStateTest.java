@@ -80,16 +80,16 @@ public class X11PaneFrameEmptyStateTest {
      * Start does, the guide link is gone, and a tap hands the host this edition's command.
      */
     @Test
-    public void missingKeyboardDataOffersTheInstallAndHandsTheHostTheCommand() {
+    public void missingKeyboardDataOffersTheInstallAndAsksTheHostForWhatsMissing() {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         // The install button is the pkg editions' path; a Nix build has no command to offer.
-        assumeFalse(com.termux.app.tour.TourEdition.running(activity).usesNixPackages());
+        assumeFalse(com.termux.app.AppEdition.running(activity).usesNixPackages());
         X11PaneFrame page = page(activity);
-        java.util.List<java.util.List<String>> asked = new java.util.ArrayList<>();
+        int[] asked = {0};
         page.setHost(new X11PaneFrame.Host() {
             @Override public void startDisplay() { }
-            @Override public void installKeyboardData(java.util.List<String> command) {
-                asked.add(command);
+            @Override public void installMissing() {
+                asked[0]++;
             }
         });
         page.refreshEmptyStateReadiness();
@@ -101,11 +101,7 @@ public class X11PaneFrameEmptyStateTest {
 
         install.performClick();
 
-        assertEquals(1, asked.size());
-        java.util.List<String> expected = KeyboardDataInstall.command(
-            com.termux.app.tour.TourEdition.running(activity));
-        assertNotNull(expected);
-        assertEquals(expected, asked.get(0));
+        assertEquals("the button asks for Install what's missing once", 1, asked[0]);
     }
 
     @Test

@@ -30,6 +30,7 @@ final class FakeChromeSurfaces implements ChromeRenderer.Surfaces {
     boolean fullStatusBar;
     boolean rounded;
     int dockBlurRadiusDp = 12;
+    boolean wallpaperSampleable = true;
     int statusBlurRadiusDp = 12;
     int orientation = Configuration.ORIENTATION_PORTRAIT;
     int glassBase = 0xFF1C1B1F;
@@ -55,10 +56,14 @@ final class FakeChromeSurfaces implements ChromeRenderer.Surfaces {
 
     // ---- what the test observes
     @NonNull final List<ChromeSpec> applied = new ArrayList<>();
+    /** Run inside every apply, after it is recorded: what the apply does to the window. */
+    @androidx.annotation.Nullable Runnable onApply;
     int invariantsEnforced;
     int terminalGlassFrostUpdates;
     int captureCount;
     int cacheClearedCallbacks;
+    /** What the last top-pane frost pass told the window bar; null before any. */
+    @Nullable Boolean windowBarEdge;
     @NonNull final List<Bitmap> inUse = new ArrayList<>();
 
     @NonNull
@@ -94,6 +99,14 @@ final class FakeChromeSurfaces implements ChromeRenderer.Surfaces {
         return legibility;
     }
 
+    /** Adaptive legibility as the preferences would answer it; on, so tests measure each rect. */
+    boolean adaptive = true;
+
+    @Override
+    public boolean adaptiveLegibility() {
+        return adaptive;
+    }
+
     @Override
     public int orientation() {
         return orientation;
@@ -117,6 +130,90 @@ final class FakeChromeSurfaces implements ChromeRenderer.Surfaces {
     @Override
     public int wallpaperDimColor() {
         return dim;
+    }
+
+    /**
+     * {@link ChromeRenderer.Surfaces#groundUnder}: the ground of the page in front, under every
+     * rect; null leaves it at the wall-wide dim.
+     */
+    Integer frontGround;
+
+    @Override
+    public int groundUnder(@NonNull android.graphics.Rect screenRect) {
+        return frontGround != null ? frontGround : dim;
+    }
+
+    /**
+     * A bare window's glass tint (ARGB) and its Blur: a glass no blurrier sees the tint over the
+     * ground, as the ground strip draws it ({@link ChromeRenderer.Surfaces#groundUnder(android.graphics.Rect, int)}).
+     */
+    int bareTint;
+    int bareTintBlurDp;
+
+    @Override
+    public int groundUnder(@NonNull android.graphics.Rect screenRect, int glassBlurDp) {
+        return seenThrough(groundUnder(screenRect), glassBlurDp);
+    }
+
+    @Override
+    public int chromeGroundUnder(@NonNull android.graphics.Rect screenRect, int glassBlurDp) {
+        return seenThrough(chromeGroundUnder(screenRect), glassBlurDp);
+    }
+
+    private int seenThrough(int ground, int glassBlurDp) {
+        return glassBlurDp <= bareTintBlurDp ? WorkspaceGround.over(ground, bareTint) : ground;
+    }
+
+    /**
+     * {@link ChromeRenderer.Surfaces#windowGroundUnder}: the ground as the strip draws it, windows
+     * cut out of the tint; null leaves it at {@link #groundUnder}.
+     */
+    Integer windowGround;
+
+    @Override
+    public int windowGroundUnder(@NonNull android.graphics.Rect screenRect) {
+        return windowGround != null ? windowGround : groundUnder(screenRect);
+    }
+
+    /**
+     * {@link ChromeRenderer.Surfaces#chromeGroundUnder}: the ground as a chrome hole shows it; null leaves
+     * it at {@link #groundUnder}. Read while {@link #barHole}.
+     */
+    Integer barGround;
+    boolean barHole;
+
+    @Override
+    public int chromeGroundUnder(@NonNull android.graphics.Rect screenRect) {
+        return barGround != null ? barGround : groundUnder(screenRect);
+    }
+
+    @Override
+    public boolean barIsChromeHole() {
+        return barHole;
+    }
+
+    /** {@link ChromeRenderer.Surfaces#homeGround}; null leaves it at the wall-wide dim. */
+    Integer homeGround;
+
+    @Override
+    public int homeGround() {
+        return homeGround != null ? homeGround : dim;
+    }
+
+    /** {@link ChromeRenderer.Surfaces#paneGlassSlabs}: the panes are glass slabs. */
+    boolean paneSlabs;
+
+    @Override
+    public boolean paneGlassSlabs() {
+        return paneSlabs;
+    }
+
+    /** {@link ChromeRenderer.Surfaces#wallpaperHintColor}; transparent for none. */
+    int wallpaperHint = 0;
+
+    @Override
+    public int wallpaperHintColor() {
+        return wallpaperHint;
     }
 
     @Override
@@ -188,6 +285,11 @@ final class FakeChromeSurfaces implements ChromeRenderer.Surfaces {
     }
 
     @Override
+    public void onWindowBarFrostEdge(boolean drawsEdge) {
+        windowBarEdge = drawsEdge;
+    }
+
+    @Override
     public boolean isActivityVisible() {
         return visible;
     }
@@ -216,6 +318,7 @@ final class FakeChromeSurfaces implements ChromeRenderer.Surfaces {
     @Override
     public void applyChromeSpec(@NonNull ChromeSpec spec) {
         applied.add(spec);
+        if (onApply != null) onApply.run();
         if (chrome != null && applyRequestsScopes != 0 && applyRequestsRemaining > 0) {
             applyRequestsRemaining--;
             chrome.requestSync(applyRequestsScopes);
@@ -235,5 +338,10 @@ final class FakeChromeSurfaces implements ChromeRenderer.Surfaces {
     @Override
     public boolean isBlurHealthy(@NonNull ChromeSpec spec) {
         return blurHealthy;
+    }
+
+    @Override
+    public boolean wallpaperSampleable() {
+        return wallpaperSampleable;
     }
 }

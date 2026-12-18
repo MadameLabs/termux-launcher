@@ -29,6 +29,7 @@ import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.termux.R;
+import com.termux.ai.FeatureRequest;
 import com.termux.ai.TaiDeviceCapabilities;
 import com.termux.ai.TaiDownloadHub;
 import com.termux.ai.TaiHuggingFace;
@@ -449,7 +450,7 @@ final class TaiImportFlow {
         host.executor().execute(() -> {
             JSONObject result = null;
             try {
-                result = TaiManager.getInstance(app).downloadModel(downloadRequest(true).toString());
+                result = TaiManager.getInstance(app).modelManagement().downloadModel(downloadRequest(true).toString());
             } catch (JSONException | RuntimeException ignored) {
             }
             JSONObject finalResult = pruneCandidates(result);
@@ -596,7 +597,7 @@ final class TaiImportFlow {
     void onFileSelected(@Nullable Uri uri) {
         Context context = host.context();
         if (uri == null || context == null) return;
-        TaiModelImporter.DocumentMetadata metadata = TaiManager.getInstance(context).modelDocumentMetadata(uri);
+        TaiModelImporter.DocumentMetadata metadata = TaiManager.getInstance(context).modelManagement().modelDocumentMetadata(uri);
         TaiModelImporter.ValidationResult validation =
             TaiModelImporter.validateImportFileNameForBackend(TaiModelSpec.BACKEND_LITERT_LM, metadata.displayName);
         if (!validation.supported) {
@@ -613,23 +614,105 @@ final class TaiImportFlow {
         showSummary();
     }
 
+    /**
+     * A picked folder: models saved by Export AI models come straight back, since each folder's
+     * manifest already says what the summary card would ask; any other folder is a model package.
+     */
     void onFolderSelected(@Nullable Uri uri) {
         Context context = host.context();
         if (uri == null || context == null) return;
+        Context app = context.getApplicationContext();
+        host.executor().execute(() -> {
+            List<TaiModelImporter.ExportedModel> saved =
+                new TaiModelImporter(app, new TaiModelStore(app)).exportedModels(uri);
+            host.handler().post(() -> {
+                if (host.context() == null) return;
+                if (saved.isEmpty()) showFolderSummary(uri);
+                else addSaved(uri, saved);
+            });
+        });
+    }
+
+    /** Adds each saved model under its own id and record, then says in one line how it went. */
+    private void addSaved(@NonNull Uri tree, @NonNull List<TaiModelImporter.ExportedModel> saved) {
+        Context context = host.context();
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        Progress progress = progress(context,
+            context.getResources().getQuantityString(R.plurals.tai_import_saved_adding, saved.size(), saved.size()),
+            context.getString(R.string.termux_ai_import_progress_starting));
+        boolean[] cancelled = {false};
+        progress.dialog.setButton(DialogInterface.BUTTON_NEGATIVE, context.getString(android.R.string.cancel),
+            (d, w) -> cancelled[0] = true);
+        progress.dialog.setCancelable(false);
+        progress.dialog.show();
+        TaiModelImporter.ProgressListener listener = (copied, total) -> {
+            host.handler().post(() -> progress.update(host.context(), copied, total));
+            return !cancelled[0];
+        };
+        host.executor().execute(() -> {
+            TaiModelImporter importer = new TaiModelImporter(app, new TaiModelStore(app));
+            long[] running = {0L, 0L};
+            for (TaiModelImporter.ExportedModel model : saved) running[1] += model.manifest.bytes;
+            int[] counts = new int[3];
+            for (TaiModelImporter.ExportedModel model : saved) {
+                if (cancelled[0]) break;
+                long before = running[0];
+                JSONObject result;
+                try {
+                    result = importer.importExportedModel(tree, model, listener, running);
+                } catch (JSONException | RuntimeException e) {
+                    result = null;
+                }
+                if (result != null && result.optBoolean("ok", false)) counts[SAVED_ADDED]++;
+                else if (result != null && "model_exists".equals(result.optString("error"))) counts[SAVED_PRESENT]++;
+                else if (result == null || !TaiModelImporter.REASON_CANCELLED.equals(result.optString("reason"))) counts[SAVED_FAILED]++;
+                // A model already here or refused copies less than its size; the bar moves past it.
+                running[0] = before + model.manifest.bytes;
+            }
+            host.handler().post(() -> {
+                progress.dialog.dismiss();
+                host.modelsChanged();
+                Context current = host.context();
+                if (current == null) return;
+                String message = savedOutcome(current.getResources(), counts[SAVED_ADDED], counts[SAVED_PRESENT], counts[SAVED_FAILED]);
+                if (message.isEmpty()) AppNotice.show(current, R.string.termux_ai_import_cancelled, false);
+                else AppNotice.show(current, message, counts[SAVED_FAILED] > 0);
+            });
+        });
+    }
+
+    private static final int SAVED_ADDED = 0;
+    private static final int SAVED_PRESENT = 1;
+    private static final int SAVED_FAILED = 2;
+
+    /** "2 models added. 1 was already here.": each count that is not zero, in that order; "" when all are. */
+    @NonNull
+    static String savedOutcome(@NonNull android.content.res.Resources resources, int added, int present, int failed) {
+        List<String> parts = new ArrayList<>();
+        if (added > 0) parts.add(resources.getQuantityString(R.plurals.tai_import_saved_added, added, added));
+        if (present > 0) parts.add(resources.getQuantityString(R.plurals.tai_import_saved_present, present, present));
+        if (failed > 0) parts.add(resources.getQuantityString(R.plurals.tai_import_saved_failed, failed, failed));
+        return android.text.TextUtils.join(" ", parts);
+    }
+
+    private void showFolderSummary(@NonNull Uri uri) {
+        Context context = host.context();
+        if (context == null) return;
         draft = new Draft();
         draft.source = Source.FOLDER;
         draft.folder = uri;
         try {
             String rootId = android.provider.DocumentsContract.getTreeDocumentId(uri);
             Uri root = android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, rootId);
-            draft.metadata = TaiManager.getInstance(context).modelDocumentMetadata(root);
+            draft.metadata = TaiManager.getInstance(context).modelManagement().modelDocumentMetadata(root);
         } catch (RuntimeException e) {
             draft.metadata = null;
         }
         String folderName = draft.metadata == null ? "" : draft.metadata.displayName;
         draft.displayName = TaiImportNames.displayName(folderName);
         // A text-to-image folder (Stable Diffusion, Sana) is told from a chat package by its files.
-        draft.diffusionType = TaiManager.getInstance(context).diffusionTypeOfFolder(uri);
+        draft.diffusionType = TaiManager.getInstance(context).modelManagement().diffusionTypeOfFolder(uri);
         draft.detectCapabilities(folderName + " config.json");
         // A folder's size is not known until its config names the files; the fit is checked
         // after the copy by the load itself.
@@ -968,7 +1051,7 @@ final class TaiImportFlow {
                 host.executor().execute(() -> {
                     JSONObject result = null;
                     try {
-                        result = TaiManager.getInstance(app).downloadModel(downloadRequest(false).toString());
+                        result = TaiManager.getInstance(app).modelManagement().downloadModel(downloadRequest(false).toString());
                     } catch (JSONException | RuntimeException ignored) {
                     }
                     JSONObject finalResult = pruneCandidates(result);
@@ -1124,7 +1207,18 @@ final class TaiImportFlow {
                     JSONObject body = new JSONObject().put("model", modelId).put("max_tokens", 96).put("stream", false)
                         .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", TRY_PROMPT)));
                     if (accelerator != null) body.put("accelerator", accelerator);
-                    chat = TaiManager.getInstance(app).openAiChatCompletions(body.toString(), TRY_TIMEOUT_MS);
+                    FeatureRequest.Result answer = FeatureRequest.get(app).collect(
+                        FeatureRequest.Call.chat(null, body).priority(FeatureRequest.Priority.NORMAL).timeoutMs(TRY_TIMEOUT_MS));
+                    if (answer.ok()) {
+                        chat = new JSONObject().put("choices", new JSONArray().put(new JSONObject()
+                            .put("message", new JSONObject().put("role", "assistant").put("content", answer.text))));
+                    } else if (answer.error != null) {
+                        chat = answer.error.put("ok", false);
+                    } else {
+                        chat = new JSONObject().put("ok", false)
+                            .put("error", answer.errorCode == null ? "tai_error" : answer.errorCode)
+                            .put("message", answer.errorMessage == null ? "" : answer.errorMessage);
+                    }
                 }
             } catch (JSONException | RuntimeException ignored) {
             }

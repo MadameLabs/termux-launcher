@@ -20,7 +20,11 @@ import java.util.concurrent.Executor;
 import juloo.keyboard2.KeyboardData;
 import juloo.keyboard2.LayoutModifier;
 
-/** Loads and caches {@code ~/.termux/keyboard/layout.xml} away from the main thread. */
+/**
+ * Loads and caches a layout file away from the main thread: {@code ~/.termux/keyboard/layout.xml}
+ * for the launcher layout, or one of {@code ~/.termux/keyboard/layouts/<id>.xml} for an edited or
+ * user-made layout. A missing file loads the bundled layout it stands in for.
+ */
 public final class TermuxInAppKeyboardLayoutLoader {
 
     public static final long MAX_LAYOUT_BYTES = 512L * 1024L;
@@ -42,6 +46,8 @@ public final class TermuxInAppKeyboardLayoutLoader {
 
     private final Resources mResources;
     private final File mLayoutFile;
+    /** The bundled layout a missing or broken file falls back to. */
+    private final int mFallbackResId;
     private final Executor mBackgroundExecutor;
     private final MainThread mMainThread;
     private final ErrorReporter mErrorReporter;
@@ -52,6 +58,8 @@ public final class TermuxInAppKeyboardLayoutLoader {
     private volatile KeyboardData mLastKnownGood;
     private int mGeneration;
     private boolean mClosed;
+    /** For the Trmx desktop switch, read as the bundled layout loads ({@link TrmxKeyboardLayout}). */
+    private final Context mContext;
 
     /**
      * Creates the production loader. Custom layouts should be updated atomically by writing a
@@ -69,7 +77,21 @@ public final class TermuxInAppKeyboardLayoutLoader {
                                     Executor backgroundExecutor, MainThread mainThread,
                                     LayoutModifier.LayoutOptions layoutOptions,
                                     ErrorReporter errorReporter) {
+        this(context, layoutFile, juloo.keyboard2.R.xml.termux_launcher_qwerty,
+            backgroundExecutor, mainThread, layoutOptions, errorReporter);
+    }
+
+    /**
+     * A loader for any layout file over the bundled layout {@code fallbackResId}, reporting
+     * errors through {@code errorReporter}, or the user-facing notice when that is null.
+     */
+    TermuxInAppKeyboardLayoutLoader(Context context, File layoutFile, int fallbackResId,
+                                    Executor backgroundExecutor, MainThread mainThread,
+                                    LayoutModifier.LayoutOptions layoutOptions,
+                                    ErrorReporter errorReporter) {
+        mFallbackResId = fallbackResId;
         Context appContext = Objects.requireNonNull(context, "context").getApplicationContext();
+        mContext = appContext != null ? appContext : context;
         mResources = context.getResources();
         mLayoutFile = Objects.requireNonNull(layoutFile, "layoutFile");
         mBackgroundExecutor = Objects.requireNonNull(backgroundExecutor, "backgroundExecutor");
@@ -86,7 +108,7 @@ public final class TermuxInAppKeyboardLayoutLoader {
     /** Rechecks the file signature and parses only when path, size, or mtime changed. */
     public void recheck(Listener listener) {
         Objects.requireNonNull(listener, "listener");
-        final Signature signature = Signature.read(mLayoutFile);
+        final Signature signature = currentSignature();
         final int generation;
         synchronized (this) {
             if (mClosed || signature.equals(mCachedSignature))
@@ -96,6 +118,17 @@ public final class TermuxInAppKeyboardLayoutLoader {
         }
 
         mBackgroundExecutor.execute(() -> load(signature, generation, listener));
+    }
+
+    /**
+     * The file as it is now; as a missing file while Trmx shows a layout of its own, since the
+     * launcher layout's file is the layout only when Custom is chosen ({@link TrmxKeyboardLayout}).
+     */
+    private Signature currentSignature() {
+        if (mFallbackResId == TrmxKeyboardLayout.LAUNCHER
+            && TrmxKeyboardLayout.ignoresMainFile(mContext))
+            return new Signature(mLayoutFile.getAbsolutePath(), false, false, -1L, -1L);
+        return Signature.read(mLayoutFile);
     }
 
     public KeyboardData getLastKnownGood() {
@@ -111,6 +144,35 @@ public final class TermuxInAppKeyboardLayoutLoader {
         mCachedSignature = null;
         mLastKnownGood = null;
         mGeneration++;
+    }
+
+    /**
+     * Parses the file on the calling thread when nothing has loaded yet, so the first swap to an
+     * edited or user-made layout shows it straight away instead of its fallback for a frame.
+     * Returns null when there is no file or it does not parse; the background load then falls
+     * back and reports as usual.
+     */
+    public KeyboardData loadFileNow() {
+        Signature signature = currentSignature();
+        synchronized (this) {
+            if (mClosed) return null;
+            if (mLastKnownGood != null) return mLastKnownGood;
+        }
+        if (!signature.exists) return null;
+        KeyboardData loaded;
+        try {
+            loaded = loadCustom(signature);
+        } catch (Exception ignored) {
+            return null;
+        }
+        synchronized (this) {
+            if (mClosed) return null;
+            // The pending background parse of this same file has nothing left to add.
+            mLastKnownGood = loaded;
+            mCachedSignature = signature;
+            mGeneration++;
+        }
+        return loaded;
     }
 
     /** Prevents an in-flight parse from being delivered to a destroyed controller. */
@@ -147,16 +209,15 @@ public final class TermuxInAppKeyboardLayoutLoader {
             throw new IOException("layout exceeds " + MAX_LAYOUT_BYTES + " bytes");
 
         byte[] bytes = readBounded(mLayoutFile);
-        KeyboardData parsed = KeyboardData.load_string_exn(
-            new String(bytes, StandardCharsets.UTF_8));
-        return LayoutModifier.modify(parsed, mLayoutOptions, mResources);
+        return InAppKeyboardLayoutSource.parseText(mResources,
+            new String(bytes, StandardCharsets.UTF_8), mLayoutOptions);
     }
 
     private KeyboardData loadBundled() {
-        KeyboardData bundled = KeyboardData.load(
-            mResources, juloo.keyboard2.R.xml.termux_launcher_qwerty);
+        KeyboardData bundled = KeyboardData.load(mResources,
+            TrmxKeyboardLayout.forTrmx(mFallbackResId, mContext));
         if (bundled == null)
-            throw new IllegalStateException("Bundled QWERTY layout could not be parsed");
+            throw new IllegalStateException("Bundled layout could not be parsed");
         return LayoutModifier.modify(bundled, mLayoutOptions, mResources);
     }
 

@@ -30,6 +30,29 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Setup Zig for the libghostty-vt terminal engine (-Pghostty=true)
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - name: Setup Rust for the Wayland compositor host (on by default, -Pwayland=false turns it off)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
+      - name: Install the Wayland host's build tools
+        run: sudo apt-get install -y --no-install-recommends meson ninja-build bison
+      - name: Cache the Wayland host build (cargo, cargo-ndk, libxkbcommon)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
+            wayland-host/target
+          key: wayland-host-${{ runner.os }}-${{ hashFiles('wayland-host/Cargo.lock', 'wayland-host/patches/*', 'scripts/build-wayland-host.sh') }}
+          restore-keys: wayland-host-${{ runner.os }}-
+      - name: Install cargo-ndk
+        run: command -v cargo-ndk >/dev/null || cargo install cargo-ndk --locked
+
       - name: Build and attach APKs to release
         shell: bash {0}
         env:
@@ -88,7 +111,7 @@ jobs:
             exit_on_error "Release notes are empty for '$RELEASE_VERSION_NAME'. Add changelog/release notes before attaching APKs."
           fi
 
-          # GitHub's Pre-release flag is reserved for the pre-release channel (AGENTS.md, "The
+          # GitHub's Pre-release flag is reserved for the pre-release channel (docs/agents/releasing.md, "The
           # pre-release channel"): a <edition->vX.Y.Z-pre.N tag must carry it; a stable tag must
           # not carry it on any edition (editions use --latest=false).
           RELEASE_IS_PRERELEASE="$(gh release view "$RELEASE_VERSION_NAME" --json isPrerelease --jq '.isPrerelease')"
@@ -123,7 +146,9 @@ jobs:
           export TERMUX_APK_VERSION_TAG="$APK_VERSION_TAG" # Used by app/build.gradle
           export TERMUX_PACKAGE_VARIANT="$PACKAGE_VARIANT" # Used by app/build.gradle
           export TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS=1 # Used by app/build.gradle: one APK per ABI plus universal
-          if ! ./gradlew :app:verifyReleaseHardening :app:processReleaseMainManifest; then
+          # Maven Central's Google mirror first: Central answers the runners with 429 at times.
+          MIRROR=(--init-script "$PWD/.github/scripts/central-mirror.init.gradle")
+          if ! ./gradlew "${MIRROR[@]}" :app:verifyReleaseHardening :app:processReleaseMainManifest; then
             exit_on_error "Release hardening checks failed."
           fi
           RELEASE_MANIFEST_PATH="$(find ./app/build/intermediates -name AndroidManifest.xml | grep -E '/release(/|$)' | head -n 1)"
@@ -133,7 +158,7 @@ jobs:
           if grep -q 'android:debuggable="true"' "$RELEASE_MANIFEST_PATH"; then
             exit_on_error "Merged release manifest is debuggable: $RELEASE_MANIFEST_PATH"
           fi
-          if ! ./gradlew :app:assembleRelease; then
+          if ! ./gradlew "${MIRROR[@]}" -Pghostty=true :app:assembleRelease; then
             exit_on_error "Build failed for '$APK_VERSION_TAG' release."
           fi
 

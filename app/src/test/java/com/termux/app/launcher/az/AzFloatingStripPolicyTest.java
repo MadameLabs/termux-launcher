@@ -345,4 +345,47 @@ public class AzFloatingStripPolicyTest {
                 AzFloatingStripPolicy.breathAlpha(phase) >= AzFloatingStripPolicy.BREATH_ALPHA_FLOOR);
         }
     }
+
+    @Test
+    public void canvasBoundsFullScreenSpansTheDisplay() {
+        Bounds bar = new Bounds(0f, 100f, 80f, 900f);
+        Bounds side = AzFloatingStripPolicy.canvasBounds(true, bar, 0f, 0f, 2736f, 1824f);
+        assertEquals(0f, side.left, 0f);
+        assertEquals(2736f, side.right, 0f);
+        assertEquals(100f, side.top, 0f);
+        assertEquals(900f, side.bottom, 0f);
+        Bounds row = new Bounds(10f, 1700f, 700f, 1800f);
+        Bounds r = AzFloatingStripPolicy.canvasBounds(false, row, 0f, 0f, 2736f, 1824f);
+        assertEquals(0f, r.top, 0f);
+        assertEquals(1824f, r.bottom, 0f);
+        assertEquals(0f, r.left, 0f);
+        assertEquals(2736f, r.right, 0f);
+    }
+
+    @Test
+    public void canvasBoundsRightHalfShiftsTheRoom() {
+        Bounds bar = new Bounds(1368f, 100f, 1448f, 900f);
+        Bounds side = AzFloatingStripPolicy.canvasBounds(true, bar, 1368f, 0f, 1368f, 1824f);
+        assertEquals(1368f, side.left, 0f);
+        assertEquals(2736f, side.right, 0f);
+        Bounds bottomHalf = AzFloatingStripPolicy.canvasBounds(false,
+            new Bounds(0f, 1700f, 700f, 1800f), 0f, 912f, 2736f, 912f);
+        assertEquals(912f, bottomHalf.top, 0f);
+        assertEquals(1824f, bottomHalf.bottom, 0f);
+    }
+
+    @Test
+    public void aNarrowAzItemFansAsManyAppsAsAWideOne() {
+        float d = 2.625f;
+        int[] slots = new int[2];
+        float[] widths = {3f * 39f * d, 10f * 39f * d};
+        for (int i = 0; i < 2; i++) {
+            Bounds item = new Bounds(20f, 2000f, 20f + widths[i], 2060f);
+            Bounds canvas = AzFloatingStripPolicy.canvasBounds(false, item, 0f, 0f, 1080f, 2340f);
+            slots[i] = AzFloatingStripPolicy.slotsForLength(AzFloatingStripPolicy.availableLengthPx(
+                Edge.BOTTOM, item, canvas, d), d);
+        }
+        assertEquals(slots[0], slots[1]);
+        assertTrue(slots[0] > 1);
+    }
 }

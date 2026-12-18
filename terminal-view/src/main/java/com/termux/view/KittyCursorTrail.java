@@ -18,12 +18,14 @@ package com.termux.view;
  * <p>
  * Every method here mirrors a function of the same shape in kitty's source, kept close enough to
  * read side by side with it: {@link #update} is {@code update_cursor_trail}, the corner law in
- * {@link #updateCorners} is {@code update_cursor_trail_corners}, and so on. The one deliberate
+ * {@link #updateCorners} is {@code update_cursor_trail_corners}, and so on. One deliberate
  * addition is {@link #requestSnapOnNextUpdate()}, which stands in for kitty's own
  * {@code live_resize.in_progress} skip test: kitty snaps its trail during a live resize because the
  * geometry underneath it is changing for a reason that has nothing to do with the cursor, and a
  * pane-to-pane focus jump driven by a window switch is the same kind of discontinuity — the caller
- * asks for one snap instead of turning the whole update off.
+ * asks for one snap instead of turning the whole update off. The other is
+ * {@link #carriesSmallMove}: a move inside the start threshold never smears, even while an earlier
+ * trail is still settling, so typing after a newline does not draw each key a cell behind.
  */
 public final class KittyCursorTrail {
 
@@ -40,6 +42,12 @@ public final class KittyCursorTrail {
 
     /** How close every corner must be to its edge, in pixels, before the trail stops rendering. */
     private static final float SETTLED_PX = 0.5f;
+
+    /**
+     * The longest step the corners take in the first frame after the cursor's owner changes: one
+     * frame at 60 FPS, kitty's {@code WINDOW_CHANGE_MAX_STEP}.
+     */
+    private static final float WINDOW_CHANGE_MAX_STEP_SECONDS = 1f / 60f;
 
     /** Below this, a corner is considered to have arrived; guards a division by a near-zero delta. */
     private static final float EPSILON = 1e-6f;
@@ -189,10 +197,17 @@ public final class KittyCursorTrail {
         }
         if (forceSnap) mSnapPending = false;
 
-        float dt = 0f;
+        float elapsed = 0f;
         if (mHasPreviousFrame) {
-            dt = Math.max(0L, nowMillis - clockFrom(nowMillis, positionChangedAtMillis)) / 1000f;
+            elapsed = Math.max(0L, nowMillis - clockFrom(nowMillis, positionChangedAtMillis)) / 1000f;
         }
+        // kitty's WINDOW_CHANGE_MAX_STEP. Focus moving to another window moves no cursor, so no
+        // client move stands in for the last wakeup and the time since the last frame can be
+        // seconds: integrated whole, the trail lands on the new cursor in one frame instead of
+        // travelling there. The step is not zero, so a trail still animating does not stop for a
+        // frame. Opacity keeps the whole time, so the trail still vanishes at once on reaching a
+        // window whose cursor is hidden.
+        float dt = mWindowChanged ? Math.min(elapsed, WINDOW_CHANGE_MAX_STEP_SECONDS) : elapsed;
 
         updateCorners(dt, dectcemOn, cellWidthPx, cellHeightPx, config, forceSnap);
         if (mMoveStarted) {
@@ -202,7 +217,7 @@ public final class KittyCursorTrail {
             mMoveTo[2] = mEdgeRight;
             mMoveTo[3] = mEdgeBottom;
         }
-        updateOpacity(dt, dectcemOn, config);
+        updateOpacity(elapsed, dectcemOn, config);
 
         boolean needsRenderPrev = mNeedsRender;
         updateNeedsRender();
@@ -237,8 +252,11 @@ public final class KittyCursorTrail {
     private void updateTarget(float left, float top, float right, float bottom, long ownerId) {
         if (left != mEdgeLeft || top != mEdgeTop || right != mEdgeRight || bottom != mEdgeBottom) {
             mWindowChanged = mOwnerId != 0L && mOwnerId != ownerId;
-            mOwnerId = ownerId;
         }
+        // Outside the test above, as in kitty: two windows whose cursors sit on the same spot
+        // (tabs in one place) hand over without an edge moving, and the owner has to follow, or
+        // the next key typed counts as a move into another window and trails past the threshold.
+        mOwnerId = ownerId;
         if (mCornersInitialized && (left != mEdgeLeft || top != mEdgeTop
             || right != mEdgeRight || bottom != mEdgeBottom)) {
             mReplacedFrom[0] = mEdgeLeft;
@@ -268,6 +286,32 @@ public final class KittyCursorTrail {
         return false;
     }
 
+    /**
+     * A move inside the start threshold that lands while the trail is still settling: shift every
+     * corner by the move, so the move itself draws no smear and what was left of the trail keeps
+     * easing. kitty tests the threshold only on a settled trail, and a one-cell smear outlasts the
+     * gap between two keys, so typing after a long move used to smear every key a cell behind the
+     * cursor. On a settled trail this is the same as kitty's skip. Measured target to target, with
+     * kitty's edges (right and top); a move into another pane still trails.
+     */
+    private boolean carriesSmallMove(float cellWidthPx, float cellHeightPx, Config config) {
+        if ((config.thresholdXCells <= 0 && config.thresholdYCells <= 0) || mWindowChanged
+            || cellWidthPx <= 0f || cellHeightPx <= 0f) return false;
+        int dx = roundHalfAway((mEdgeRight - mReplacedFrom[2]) / cellWidthPx);
+        int dy = roundHalfAway((mEdgeTop - mReplacedFrom[1]) / cellHeightPx);
+        if (Math.abs(dx) > config.thresholdXCells || Math.abs(dy) > config.thresholdYCells) return false;
+        for (int i = 0; i < CORNERS; i++) {
+            int xEdge = CORNER_X_EDGE[i], yEdge = CORNER_Y_EDGE[i];
+            float shiftX = edgeX(xEdge) - mReplacedFrom[xEdge == 0 ? 0 : 2];
+            float shiftY = edgeY(yEdge) - mReplacedFrom[yEdge == 0 ? 1 : 3];
+            mCornerX[i] += shiftX;
+            mCornerY[i] += shiftY;
+            mPrevCornerX[i] += shiftX;
+            mPrevCornerY[i] += shiftY;
+        }
+        return true;
+    }
+
     /** {@code update_cursor_trail_corners}, which ends by clearing {@code window_changed}. */
     private void updateCorners(float dt, boolean dectcemOn, float cellWidthPx, float cellHeightPx,
                                Config config, boolean forceSnap) {
@@ -290,7 +334,11 @@ public final class KittyCursorTrail {
             System.arraycopy(mCornerY, 0, mPrevCornerY, 0, CORNERS);
             return;
         }
-        if (mTargetReplaced) mMoveStarted = true;
+        if (mTargetReplaced && carriesSmallMove(cellWidthPx, cellHeightPx, config)) {
+            // The corners move with the target and the rest of the trail eases on from there.
+        } else if (mTargetReplaced) {
+            mMoveStarted = true;
+        }
         if (dt <= 0f) return;
 
         float centerX = (mEdgeLeft + mEdgeRight) * 0.5f;
@@ -399,6 +447,11 @@ public final class KittyCursorTrail {
 
     public float prevCornerY(int corner) {
         return mPrevCornerY[corner];
+    }
+
+    /** The pane the trail's accepted target belongs to, 0 before the first. */
+    public long ownerId() {
+        return mOwnerId;
     }
 
     /** True only on the update where a target change was accepted as a real move (no snap/skip). */

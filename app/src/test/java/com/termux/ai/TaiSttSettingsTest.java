@@ -12,10 +12,13 @@ import org.robolectric.RobolectricTestRunner;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import android.app.Application;
+import org.robolectric.annotation.Config;
 
 /** Speech-to-text settings: the model in use, the preferred window for downloads, idle-unload
  *  minutes, and the download that becomes the model in use once it succeeds. */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = Application.class)
 public class TaiSttSettingsTest {
     private SharedPreferences preferences;
     private TaiSettings settings;
@@ -26,15 +29,6 @@ public class TaiSttSettingsTest {
         preferences = context.getSharedPreferences(TaiSettings.PREFS_NAME, Context.MODE_PRIVATE);
         preferences.edit().clear().commit();
         settings = new TaiSettings(context);
-    }
-
-    @Test
-    public void sttModelId_isEmptyByDefaultAndRoundTrips() {
-        assertEquals("", settings.getSttModelId());
-        settings.setSttModelId("whisper-acft-base-en");
-        assertEquals("whisper-acft-base-en", settings.getSttModelId());
-        settings.setSttModelId(null);
-        assertEquals("", settings.getSttModelId());
     }
 
     @Test

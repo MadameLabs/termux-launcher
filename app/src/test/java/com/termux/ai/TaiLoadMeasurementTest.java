@@ -23,6 +23,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import android.app.Application;
+import org.robolectric.annotation.Config;
 
 /**
  * Memory manager phase 3 around the budget: what history keeps of a measured load, which residents
@@ -30,6 +32,7 @@ import static org.junit.Assert.assertTrue;
  * GPU->CPU fallback runs with.
  */
 @RunWith(RobolectricTestRunner.class)
+@Config(application = Application.class)
 public class TaiLoadMeasurementTest {
     private static final long E4B = 3_659_530_240L;
 
@@ -46,9 +49,12 @@ public class TaiLoadMeasurementTest {
 
     // --- History ---
 
-    /** Identical GPU loads spread over ±0.9 GB on pong; the budget plans against the worst one seen. */
+    /**
+     * Identical GPU loads spread over ±0.9 GB on pong; the budget plans on the typical one (the
+     * upper median), and the runtime's watch stops a load that runs past it.
+     */
     @Test
-    public void historyKeepsTheLargestMeasuredDropPerKey() {
+    public void historyPlansOnTheTypicalMeasuredDropPerKey() {
         TaiModelSpec spec = chatSpec("gemma-4-e4b");
         assertEquals(0L, TaiRuntimeHistory.measuredLoadBytes(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096));
 
@@ -56,6 +62,8 @@ public class TaiLoadMeasurementTest {
         TaiRuntimeHistory.recordMeasuredLoad(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096, 2_400_000_000L);
         assertEquals(3_000_000_000L, TaiRuntimeHistory.measuredLoadBytes(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096));
         TaiRuntimeHistory.recordMeasuredLoad(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096, 4_200_000_000L);
+        assertEquals(3_000_000_000L, TaiRuntimeHistory.measuredLoadBytes(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096));
+        TaiRuntimeHistory.recordMeasuredLoad(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096, 4_400_000_000L);
         assertEquals(4_200_000_000L, TaiRuntimeHistory.measuredLoadBytes(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096));
 
         // Another accelerator or backend is another key; a non-positive drop is not a record.
@@ -141,20 +149,6 @@ public class TaiLoadMeasurementTest {
         assertFalse(after.contains("load|gemma-4-e4b"));
         assertTrue(after.contains("gemma-4-e4b|dev|gpu"));
         assertEquals(3_000_000_000L, TaiRuntimeHistory.measuredLoadBytes(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096));
-    }
-
-    /** The budget's history hook reads what the runtimes recorded, so the next plan is measured. */
-    @Test
-    public void aRecordedLoadMakesTheNextPlanMeasured() {
-        TaiModelSpec spec = chatSpec("gemma-4-e4b");
-        TaiRuntimeHistory.recordMeasuredLoad(context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, "gpu", 4096, 3_200_000_000L);
-        TaiLoadBudget.History history = (accelerator, contextTokens) -> TaiRuntimeHistory.measuredLoadBytes(
-            context, spec, device, TaiModelSpec.BACKEND_LITERT_LM, accelerator, contextTokens);
-        TaiLoadBudget.Plan plan = TaiLoadBudget.plan(new TaiLoadBudget.Request(TaiModelSpec.BACKEND_LITERT_LM, E4B, false,
-            11_530_736L * 1024L, 9_000_000_000L, Arrays.asList("gpu", "cpu"), 4096, null, 0, false, history,
-            Collections.<TaiResidency.Entry>emptyList()));
-        assertEquals(TaiLoadBudget.SOURCE_MEASURED, plan.estimateSource);
-        assertEquals(3_520_000_000L, plan.estimatedBytes);
     }
 
     // --- Residents ---
@@ -291,12 +285,7 @@ public class TaiLoadMeasurementTest {
         }
         @Override public JSONObject keepWarm(TaiModelSpec modelSpec, TaiRuntimeOptions options, int minutes) throws JSONException { return ok(); }
         @Override public JSONObject cancel() throws JSONException { return ok(); }
-        @Override public JSONObject chat(String id, String systemPrompt, String userPrompt, TaiRuntimeOptions options) throws JSONException { return ok(); }
-        @Override public JSONObject chat(String id, String systemPrompt, String userPrompt, TaiRuntimeOptions options, TaiGenerationCallback callback) throws JSONException { return ok(); }
-        @Override public JSONObject chat(String id, TaiChatRequest request, TaiRuntimeOptions options) throws JSONException { return ok(); }
-        @Override public JSONObject chat(String id, TaiChatRequest request, TaiRuntimeOptions options, TaiGenerationCallback callback) throws JSONException { return ok(); }
-        @Override public JSONObject complete(String id, String prompt, TaiRuntimeOptions options) throws JSONException { return ok(); }
-        @Override public JSONObject complete(String id, String prompt, TaiRuntimeOptions options, TaiGenerationCallback callback) throws JSONException { return ok(); }
+        @Override public JSONObject generate(String modelId, TaiChatRequest request, TaiRuntimeOptions options, TaiGenerationCallback callback) throws JSONException { return ok(); }
 
         private JSONObject ok() throws JSONException { return new JSONObject().put("ok", true); }
     }

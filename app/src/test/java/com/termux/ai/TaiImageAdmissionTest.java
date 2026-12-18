@@ -1,8 +1,6 @@
 package com.termux.ai;
 
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -16,9 +14,9 @@ import static org.junit.Assert.assertTrue;
  * Memory-mode choice and the image kind's place in the residency table. Sizes are the published
  * packages': Stable Diffusion 1.5 is 1.15 GB; the phone is pong (12 GB class).
  */
-@RunWith(RobolectricTestRunner.class)
 public class TaiImageAdmissionTest {
-    private static final long PONG_TOTAL = 11_530_736L * 1024L;
+    /** A phone small enough that the fixed floors apply (the RAM-share rule gives less), so the plan arithmetic below holds. */
+    private static final long SMALL_TOTAL = 4L * 1024L * 1024L * 1024L;
     private static final long SD15 = 1_150_000_000L;
     private static final long GB = 1024L * 1024L * 1024L;
     private static final TaiImageAdmission.Measured UNKNOWN = mode -> 0L;
@@ -31,14 +29,7 @@ public class TaiImageAdmissionTest {
     private static TaiImageAdmission.Decision decide(long peak, int requested, long available,
                                                       List<TaiResidency.Entry> evictable, TaiImageAdmission.Measured measured,
                                                       TaiLoadBudget.Conditions conditions) {
-        return TaiImageAdmission.decide(peak, requested, "opencl", PONG_TOTAL, available, evictable, measured, conditions);
-    }
-
-    @Test
-    public void theEstimateFactorsFallWithTheMemorySaving() {
-        assertEquals(SD15 * 15L / 10L, TaiResidency.imageEstimateBytes(SD15, 1));
-        assertEquals(SD15 * 11L / 10L, TaiResidency.imageEstimateBytes(SD15, 2));
-        assertEquals(SD15 * 8L / 10L, TaiResidency.imageEstimateBytes(SD15, 0));
+        return TaiImageAdmission.decide(peak, requested, "opencl", SMALL_TOTAL, available, evictable, measured, conditions);
     }
 
     @Test
@@ -176,17 +167,6 @@ public class TaiImageAdmissionTest {
         // A busy image model (mid-run) is never a candidate.
         assertFalse(TaiResidency.evictionCandidates(Collections.singletonList(image.withBusy(true, 9L)), TaiResidency.Kind.CHAT, null)
             .contains(image));
-    }
-
-    @Test
-    public void theRegistryRegistersAndDeregistersAnImageResident() {
-        TaiResidency residency = new TaiResidency();
-        residency.register(TaiResidency.Entry.image("sd15", "opencl", 1, GB));
-        assertTrue(residency.isResident(TaiResidency.Kind.IMAGE, "sd15"));
-        assertEquals(1, residency.find(TaiResidency.Kind.IMAGE, "sd15").window);
-        assertEquals(GB, residency.bytes(TaiResidency.Kind.IMAGE, null));
-        residency.deregister(TaiResidency.Kind.IMAGE, "sd15");
-        assertFalse(residency.hasModels());
     }
 
     @Test

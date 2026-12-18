@@ -78,7 +78,12 @@ public final class Pointers implements Handler.Callback
   public void reset()
   {
     _longpress_handler.removeCallbacksAndMessages(null);
+    boolean leaderHeld = false;
+    for (Pointer p : _ptrs)
+      leaderHeld |= p.held && KeyValue.isTrmxKey(p.value);
     _ptrs.clear();
+    if (leaderHeld)
+      _handler.onLeaderHeld(false);
     if (_preview != null)
       _preview.onPreviewReset();
   }
@@ -180,6 +185,7 @@ public final class Pointers implements Handler.Callback
     }
     stopLongPress(ptr);
     KeyValue ptr_value = ptr.value;
+    boolean leaderHeld = ptr.held && KeyValue.isTrmxKey(ptr_value);
     if (ptr.gesture != null && ptr.gesture.is_in_progress())
     {
       // A gesture was in progress
@@ -216,6 +222,52 @@ public final class Pointers implements Handler.Callback
       _handler.onPointerUp(ptr_value, ptr.modifiers);
     }
     previewUp(pointerId);
+    if (leaderHeld)
+      _handler.onLeaderHeld(false);
+  }
+
+  /**
+   * The modifiers a live pointer was pressed with, if releasing it now would
+   * be a plain tap: it never left its centre, never long-pressed or repeated,
+   * never slid, and is not a modifier or a latched key. [null] otherwise.
+   * Local addition, see UPSTREAM.md.
+   */
+  Modifiers plainTapModifiers(int pointerId)
+  {
+    Pointer ptr = getPtr(pointerId);
+    if (ptr == null || ptr.pointerId < 0 || ptr.gesture != null || ptr.held
+        || ptr.value == null
+        || ptr.hasFlagsAny(FLAG_P_SLIDING | FLAG_P_LATCHABLE | FLAG_P_LATCHED
+          | FLAG_P_GESTURE_LOCKED)
+        || getLatched(ptr) != null)
+      return null;
+    return ptr.modifiers;
+  }
+
+  /**
+   * Makes a plain tap about to be released send [key] instead of the key it
+   * was pressed on, under the same modifiers. Refused (false) when the press
+   * is not a plain tap, or when [key] would not be one either.
+   * Local addition, see UPSTREAM.md.
+   */
+  boolean retargetPlainTap(int pointerId, KeyboardData.Key key)
+  {
+    if (key == null || plainTapModifiers(pointerId) == null)
+      return false;
+    Pointer ptr = getPtr(pointerId);
+    KeyValue value = _handler.modifyKey(key.keys[0], ptr.modifiers);
+    if (value == null || pointer_flags_of_kv(value) != 0)
+      return false;
+    ptr.key = key;
+    ptr.value = value;
+    return true;
+  }
+
+  /** Whether [mods] holds Ctrl or Alt. */
+  static boolean holdsCtrlOrAlt(Modifiers mods)
+  {
+    return mods != null
+      && (mods.has(KeyValue.Modifier.CTRL) || mods.has(KeyValue.Modifier.ALT));
   }
 
   public void onTouchCancel()
@@ -224,21 +276,44 @@ public final class Pointers implements Handler.Callback
     _handler.onPointerFlagsChanged(true);
   }
 
-  /** Commit every live pointer as if it was released instead of aborting.
-      Embedded in an activity (not an IME window), the only source of
-      ACTION_CANCEL is the system pilfering the pointer stream for a
-      navigation gesture; aborting would silently drop the key the user was
-      pressing or swiping. */
-  public void onTouchCancelCommit()
+  /** A cancelled stream: a live pointer that went down left of [commitBeforeX]
+      or at or right of [commitFromX] is committed as if released; every other
+      live pointer is dropped without a key. Embedded in an activity, a cancel
+      is the system or the host taking the stream. Inside the side strips that
+      is a back swipe the exclusion budget denied, and aborting would silently
+      drop the key the user was pressing; anywhere else it is a gesture that
+      is not the keyboard's (home, quick switch to the previous app, a page
+      swipe), and committing would type a key the user never tapped, such as
+      a space at the start of a cursor slide on the space bar.
+      Local addition, see UPSTREAM.md. */
+  public void onTouchCancelCommit(float commitBeforeX, float commitFromX)
   {
     // onTouchUp mutates _ptrs; collect real pointer ids first. Latched/fake
     // pointers (pointerId == -1) are state, not live touches — keep them.
-    java.util.ArrayList<Integer> live = new java.util.ArrayList<Integer>();
+    java.util.ArrayList<Pointer> live = new java.util.ArrayList<Pointer>();
     for (Pointer p : _ptrs)
       if (p.pointerId != -1)
-        live.add(p.pointerId);
-    for (int pointerId : live)
-      onTouchUp(pointerId);
+        live.add(p);
+    boolean dropped = false;
+    for (Pointer p : live)
+    {
+      // A slide's release types nothing, so it ends the usual way.
+      if (p.hasFlagsAny(FLAG_P_SLIDING) || p.downX < commitBeforeX
+          || p.downX >= commitFromX)
+        onTouchUp(p.pointerId);
+      else
+      {
+        stopLongPress(p);
+        removePtr(p);
+        previewUp(p.pointerId);
+        dropped = true;
+        // A dropped Trmx key hold ends like a released one (local addition, see UPSTREAM.md).
+        if (p.held && KeyValue.isTrmxKey(p.value))
+          _handler.onLeaderHeld(false);
+      }
+    }
+    if (dropped)
+      _handler.onPointerFlagsChanged(false);
   }
 
   /* Whether an other pointer is down on a non-special key. */
@@ -519,6 +594,17 @@ public final class Pointers implements Handler.Callback
   /** A pointer is long pressing. */
   private void handleLongPress(Pointer ptr)
   {
+    ptr.held = true;
+    // The Trmx key held (local addition, see UPSTREAM.md): the host shows the bindings while it
+    // is down, and letting go ends it instead of latching, since the hold was for reading. The
+    // finger stays the Trmx key wherever it drifts until it lifts: a thumb rolling back to Ctrl's
+    // centre would otherwise turn it into Ctrl, and its release would never end the hold.
+    if (KeyValue.isTrmxKey(ptr.value))
+    {
+      ptr.flags = (ptr.flags & ~FLAG_P_LATCHABLE) | FLAG_P_GESTURE_LOCKED;
+      _handler.onLeaderHeld(true);
+      return;
+    }
     // Long press toggle lock on modifiers
     if ((ptr.flags & FLAG_P_LATCHABLE) != 0)
     {
@@ -541,8 +627,9 @@ public final class Pointers implements Handler.Callback
     // Special keys
     if (kv.hasFlagsAny(KeyValue.FLAG_SPECIAL))
       return;
-    // For every other keys, key-repeat
-    if (_config.keyRepeatEnabled)
+    // For every other keys, key-repeat. Not under the Trmx key (local addition, see
+    // UPSTREAM.md): its chord is one binding, and repeating it would run the binding again.
+    if (_config.keyRepeatEnabled && !ptr.modifiers.has(KeyValue.Modifier.TRMX))
     {
       _handler.onPointerHold(kv, ptr.modifiers);
       _longpress_handler.sendEmptyMessageDelayed(ptr.timeoutWhat,
@@ -651,8 +738,10 @@ public final class Pointers implements Handler.Callback
   {
     /** -1 when latched. */
     public int pointerId;
-    /** The Key pressed by this Pointer */
-    public final KeyboardData.Key key;
+    /** The Key pressed by this Pointer. Changed only by [retargetPlainTap], just before release. */
+    public KeyboardData.Key key;
+    /** The long-press timer fired: a long press or key repeat, never a plain tap. */
+    public boolean held;
     /** Gesture state, see [Gesture]. [null] means the pointer has not moved out of the center region. */
     public Gesture gesture;
     /** Selected value with [modifiers] applied. */
@@ -935,6 +1024,12 @@ public final class Pointers implements Handler.Callback
 
     /** Key is repeating. */
     public void onPointerHold(KeyValue k, Modifiers mods);
+
+    /**
+     * The Trmx key was held past the long-press delay ([true]), or a held one was let go
+     * ([false]). Local addition, see UPSTREAM.md.
+     */
+    default void onLeaderHeld(boolean held) {}
   }
 
   /**

@@ -1,6 +1,10 @@
 package com.termux.terminal;
 
+import androidx.annotation.NonNull;
+
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 
 /**
  * A client which receives callbacks from events triggered by feeding input to a {@link TerminalEmulator}.
@@ -21,6 +25,14 @@ public abstract class TerminalOutput {
      * Write bytes to the terminal client.
      */
     public abstract void write(byte[] data, int offset, int count);
+
+    /**
+     * The TERM value the session exports, which the Fast engine answers an XTGETTCAP TN query
+     * with; null when there is none.
+     */
+    public String getTerminfoName() {
+        return null;
+    }
 
     /**
      * Notify the terminal client that the terminal title has changed.
@@ -44,6 +56,34 @@ public abstract class TerminalOutput {
      */
     public String onReadTextFromClipboard() {
         return null;
+    }
+
+    /**
+     * The Fast engine's clipboard read ({@code OSC 52 ?} or an {@code OSC 5522} read), to be
+     * answered once through {@code request}, now or later. The default answers with
+     * {@link #onReadTextFromClipboard()} at once.
+     */
+    public void onClipboardReadRequest(@NonNull ClipboardReadRequest request) {
+        request.allow(onReadTextFromClipboard());
+    }
+
+    /**
+     * Read the clipboard for an {@code OSC 5522} read and answer {@code callback} exactly once,
+     * with what it holds or null when the read is refused; see {@link KittyClipboard.Handler#read}
+     * for {@code pasted} and the threading. The default offers the text
+     * {@link #onReadTextFromClipboard()} answers, at once.
+     */
+    public void onReadClipboard(boolean pasted, KittyClipboard.ReadCallback callback) {
+        String text = onReadTextFromClipboard();
+        callback.onOffer(text == null ? null : ClipboardOffer.ofText(text));
+    }
+
+    /**
+     * Put the pictures of a finished {@code OSC 5522} write on the clipboard, by MIME type, with
+     * the write's text or null. The default has nowhere to put a picture and keeps the text.
+     */
+    public void onWriteClipboard(Map<String, byte[]> images, String text) {
+        if (text != null) onCopyTextToClipboard(text);
     }
 
     /**
@@ -71,6 +111,14 @@ public abstract class TerminalOutput {
      */
     public void onKittyNotification(KittyNotification notification) {
         onNotification(notification.getTitle(), notification.getBody());
+    }
+
+    /**
+     * The OSC 7501 program-status records changed during one turn of output (or at process exit or
+     * when seen). {@code raised} holds the records that entered blocked, done or error in the turn,
+     * one per id; it is empty when only the picture changed. Called once per turn, never per report.
+     */
+    public void onProgramStatusChanged(@NonNull List<ProgramStatus> raised) {
     }
 
     /** Take down the notification the program named, if it is still up. */

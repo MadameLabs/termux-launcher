@@ -13,6 +13,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.graphics.Rect;
+import android.os.Bundle;
 import android.util.SparseArray;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
@@ -24,29 +26,33 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.customview.widget.ExploreByTouchHelper;
 
 import com.google.android.material.color.MaterialColors;
 import com.termux.R;
 import com.termux.app.chrome.GlassTokens;
 import com.termux.app.FocusOutlineRenderer;
+import com.termux.app.launcher.widget.builtin.GlanceReading;
 import com.termux.app.terminal.inappkeyboard.InAppKeyboardPaletteFactory;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The command palette's drawn surface: a thin bordered glass rectangle reading as a tmux pane —
- * monospace rows, {@code ── CATEGORY} rules, a right-aligned shortcut column — with a strip of
- * frequent-action keycaps under its bottom border.
+ * The command palette's drawn surface: a query line under one row of result chips across the
+ * card, the best match at the row's start and the rest following it, scrolling sideways past the
+ * card's width ({@link CommandPaletteTiles}), on its own glass or over a glass the host gives it.
  *
  * <p>Everything is drawn on one canvas rather than composed from child views because the whole
  * rectangle is spring-animated from the space bar every frame: a view tree would need a measure
- * and layout pass per frame, and the clipped, bottom-anchored viewport with its focus wash and
- * bottom fade has no natural widget anyway.
+ * and layout pass per frame, and the clipped, sideways-scrolling row with its focus wash has no
+ * natural widget anyway.
  *
- * <p>The backdrop blur is not drawn here. The host stacks a {@code RealtimeBlurView} clipped to
- * this rectangle's outline underneath, exactly as the dock does; this view draws the tint,
- * gradient, specular, rim and content over it.
+ * <p>The backdrop blur is not drawn here. The host stacks the panel's backdrop
+ * ({@code chrome.PanelBackdrop}) clipped to this rectangle's outline underneath; this view draws
+ * the tint, gradient, specular, rim and content over it.
  *
  * <p>Colors resolve through Material roles and every label is contrast-checked against the
  * composited glass with {@link InAppKeyboardPaletteFactory#ensureContrast}, because the live
@@ -54,19 +60,9 @@ import java.util.List;
  */
 public final class CommandPaletteView extends View {
 
-    /**
-     * Frequent-action keycaps. Four rather than the handoff's six: at six, the row only fit by
-     * scaling the caps down until their labels no longer fit inside them, so the strip read as a
-     * crowded band of clipped words instead of four legible shortcuts.
-     */
-    public static final int KEYCAP_COUNT = 4;
-
     public interface Callbacks {
         /** A tap landed on the row at {@code index} in the current row list. */
         void onRowTapped(int index);
-
-        /** A tap landed on the keycap at {@code index} in the frequent-action strip. */
-        void onKeycapTapped(int index);
 
         /**
          * A tap landed on the trailing chip of the row at {@code index}: the
@@ -77,8 +73,30 @@ public final class CommandPaletteView extends View {
         /** A long press landed on the row at {@code index}: the secondary action for that row. */
         void onRowLongPressed(int index);
 
-        /** A tap landed outside the palette and its strip. */
+        /** A tap landed outside the palette. */
         void onOutsideTapped();
+
+        /**
+         * A tap landed on the Glance line: on its item ({@code item}), or on the date and the
+         * weather.
+         */
+        default void onGlanceTapped(boolean item) {}
+
+        /** A long press landed on the Glance line. */
+        default void onGlanceLongPressed() {}
+
+        /** A tap landed on the offer the Glance line shows after a long press. */
+        default void onGlanceHideTapped() {}
+    }
+
+    /**
+     * Where the in-app keyboard, the floating keyboard's frame and the dock stand at a touch, as
+     * {@code left, top, right, bottom} quadruples in this view's coordinates. Asked on each
+     * touch-down, since a floating keyboard can be dragged while the palette is open.
+     */
+    public interface PassThroughSource {
+        @Nullable
+        float[] passThroughRects();
     }
 
     public static final int KIND_CATEGORY = 0;
@@ -91,6 +109,8 @@ public final class CommandPaletteView extends View {
         final String primary;
         @Nullable final String description;
         final String shortcut;
+        /** What the row shows at its end, quietly: a chord, or what Enter does with it. */
+        final String detail;
         final boolean enabled;
         /** Leading artwork, for app rows; text rows leave the gutter out entirely. */
         @Nullable final Drawable icon;
@@ -102,12 +122,13 @@ public final class CommandPaletteView extends View {
         @Nullable final Action action;
 
         private Row(int kind, @NonNull String primary, @Nullable String description,
-                    @NonNull String shortcut, boolean enabled, @Nullable Drawable icon,
-                    @Nullable Action action) {
+                    @NonNull String shortcut, @NonNull String detail, boolean enabled,
+                    @Nullable Drawable icon, @Nullable Action action) {
             this.kind = kind;
             this.primary = primary;
             this.description = description;
             this.shortcut = shortcut;
+            this.detail = detail;
             this.enabled = enabled;
             this.icon = icon;
             this.action = action;
@@ -115,12 +136,12 @@ public final class CommandPaletteView extends View {
 
         @NonNull
         public static Row category(@NonNull String label) {
-            return new Row(KIND_CATEGORY, label, null, "", true, null, null);
+            return new Row(KIND_CATEGORY, label, null, "", "", true, null, null);
         }
 
         @NonNull
         public static Row notice(@NonNull String text) {
-            return new Row(KIND_NOTICE, text, null, "", true, null, null);
+            return new Row(KIND_NOTICE, text, null, "", "", true, null, null);
         }
 
         @NonNull
@@ -140,7 +161,17 @@ public final class CommandPaletteView extends View {
         public static Row entry(@NonNull String title, @Nullable String description,
                                 @NonNull String shortcut, boolean enabled,
                                 @Nullable Drawable icon, @Nullable Action action) {
-            return new Row(KIND_ENTRY, title, description, shortcut, enabled, icon, action);
+            return entry(title, description, shortcut, shortcut, enabled, icon, action);
+        }
+
+        /** An entry whose end shows {@code detail} where it differs from the spoken shortcut. */
+        @NonNull
+        public static Row entry(@NonNull String title, @Nullable String description,
+                                @NonNull String shortcut, @NonNull String detail,
+                                boolean enabled, @Nullable Drawable icon,
+                                @Nullable Action action) {
+            return new Row(KIND_ENTRY, title, description, shortcut, detail, enabled, icon,
+                action);
         }
 
         /**
@@ -161,142 +192,34 @@ public final class CommandPaletteView extends View {
         }
     }
 
-    /**
-     * One keycap of the strip. Three kinds, one family: an action is a rounded key with a glyph
-     * (something you do), an app a pill led by its icon (something you open), a contact the same
-     * pill led by a monogram (someone). Every kind shares the height, fill, ramp, hairline and
-     * label type.
-     */
-    public static final class Keycap {
-        static final int KIND_ACTION = 0;
-        static final int KIND_APP = 1;
-        static final int KIND_CONTACT = 2;
-
-        final int kind;
-        final String glyph;
-        final String label;
-        /**
-         * An app's icon or a contact's circular photo, resolved when the strip is built. Null
-         * draws the monogram instead.
-         */
-        @Nullable final Drawable icon;
-        /** The monogram's letter, for a contact or an app without artwork. */
-        final String initial;
-
-        // Measured by the view in setKeycaps, so a draw only reads them.
-        float mGlyphWidth;
-        float mLabelWidth;
-        /** Offset from the mark's centre to the initial's draw origin, centred on its ink. */
-        float mInitialDx;
-        float mInitialDy;
-        /** The label as last drawn, ellipsized to {@link #mFitWidth}; refitted only when that moves. */
-        @Nullable String mFitted;
-        float mFitWidth = -1f;
-
-        /** An action's key: a glyph, then the label. */
-        public Keycap(@NonNull String glyph, @NonNull String label) {
-            this(KIND_ACTION, glyph, label, null, "");
-        }
-
-        private Keycap(int kind, @NonNull String glyph, @NonNull String label,
-                       @Nullable Drawable icon, @NonNull String initial) {
-            this.kind = kind;
-            this.glyph = glyph;
-            this.label = label;
-            this.icon = icon;
-            this.initial = initial;
-        }
-
-        /** An app's pill, led by its icon. */
-        @NonNull
-        public static Keycap app(@NonNull String label, @Nullable Drawable icon) {
-            return new Keycap(KIND_APP, "", label, icon, initialOf(label));
-        }
-
-        /**
-         * A contact's pill, led by {@code photo} (already circular) when the contact has one, and
-         * otherwise by the initial of {@code displayName}. The mark is the same size either way,
-         * so a photo landing late swaps in without moving anything.
-         */
-        @NonNull
-        public static Keycap contact(@NonNull String label, @NonNull String displayName,
-                                     @Nullable Drawable photo) {
-            return new Keycap(KIND_CONTACT, "", label, photo, initialOf(displayName));
-        }
-
-        /**
-         * This contact's pill with its photo arrived. Same kind, label and initial, so the strip
-         * measures it exactly as before and nothing moves.
-         */
-        @NonNull
-        public Keycap withPhoto(@NonNull Drawable photo) {
-            return new Keycap(kind, glyph, label, photo, initial);
-        }
-
-        /** Whether the mark is the monogram rather than artwork (an app icon or a photo). */
-        boolean drawsMonogram() {
-            return kind != KIND_ACTION && icon == null;
-        }
-
-        boolean hasMark() {
-            return kind != KIND_ACTION;
-        }
-
-        /** The first letter or digit of {@code name}, upper case; {@code #} when it has none. */
-        @NonNull
-        static String initialOf(@NonNull String name) {
-            for (int i = 0; i < name.length(); ) {
-                int point = name.codePointAt(i);
-                if (Character.isLetterOrDigit(point))
-                    return new String(Character.toChars(point)).toUpperCase(
-                        java.util.Locale.getDefault());
-                i += Character.charCount(point);
-            }
-            return "#";
-        }
-    }
-
     // Geometry, in dp, from the handoff's 412 x 920 dp reference frame.
-    private static final float FILTER_ROW_H = 34f;
+    /**
+     * The filter row, and so the closed palette: Material's 48dp minimum touch height, tall enough
+     * that a mid-range Corner radius reads as a rounded rect rather than a pill. Its type is
+     * single-line and ellipsized and its baseline is centred in it, so it holds at 1.3x font scale.
+     */
+    private static final float FILTER_ROW_H = 48f;
     private static final float ARG_ROW_H = 30f;
-    private static final float CATEGORY_H = 22f;
-    private static final float ROW_PAD_V = 6f;
+    /**
+     * The Glance line on the card's top edge: the date and the weather now at its start, the one
+     * item at its end, on one line.
+     */
+    private static final float GLANCE_H = 36f;
+    /** From the date to the weather, and the least room left between the weather and the item. */
+    private static final float GLANCE_GAP = 10f;
+    /** A Glance icon's square, and the gap from it to its words. */
+    private static final float GLANCE_ICON = 16f;
+    private static final float GLANCE_ICON_GAP = 5f;
+    /** The least width worth giving the item's words before it is left out. */
+    private static final float GLANCE_ITEM_MIN = 48f;
     private static final float ROW_PAD_LEFT = 14f;
     private static final float ROW_PAD_RIGHT = 12f;
-    private static final float CATEGORY_PAD_LEFT = 12f;
-    private static final float ICON_SIZE = 16f;
-    private static final float ICON_GAP = 7f;
-    /** The call chip: a round just big enough to hold a phone. */
-    private static final float ACTION_CHIP_DP = 20f;
     /** The phone inside the call chip's round. */
     private static final float ACTION_ICON_DP = 12f;
     /** How far outside its drawn round a tap still lands on the call chip: the round alone is too small for a thumb. */
     private static final float ACTION_TAP_SLOP_DP = 12f;
-    private static final float FOCUS_BAR_W = 2f;
-    private static final float VIEWPORT_BOTTOM_SLACK = 26f;
-    private static final float BOTTOM_FADE_H = 28f;
-    private static final float STRIP_GAP = 8f;
-    private static final float STRIP_LEFT_EXTRA = 2f;
-    static final float CAP_GAP = 5f;
-    static final float CAP_PAD_H = 8f;
-    private static final float CAP_PAD_V = 6f;
-    private static final float CAP_RADIUS = 6f;
-    /** An action key: from its glyph to the label. */
-    static final float CAP_LEAD_GAP = 4f;
-    /**
-     * An app or contact pill's leading mark (icon or monogram). Its left inset equals its vertical
-     * one, so the mark's round sits concentric in the pill's end.
-     */
-    static final float MARK_SIZE = 14f;
-    /** A pill: from its mark to the label. */
-    static final float MARK_GAP = 5f;
-    /** The hairline round on an app icon's bounds, at 10 % white or black against the chip. */
-    private static final int MARK_OUTLINE_ALPHA = 26;
-    /** A contact monogram's disc: the primary at 24 % over the chip. */
-    private static final int MONOGRAM_FILL_ALPHA = 61;
-    private static final float SIZE_MONOGRAM = 8.5f;
-    /** The monogram's ceiling, in dp: the disc does not grow with the font scale, so neither may its letter. */
-    private static final float MAX_MONOGRAM = 10f;
+    /** Room kept beside the selected chip as the row scrolls to it, so the next one peeks. */
+    private static final float VIEWPORT_SLACK = 26f;
     private static final float HAIRLINE = 1f;
     /** Head of the argument row when the caller does not supply one of its own. */
     private static final String DEFAULT_ARGUMENT_PROMPT = "arg ❯";
@@ -320,15 +243,17 @@ public final class CommandPaletteView extends View {
     private static final float FLING_MIN_KEEP_DP = 24f;
 
     // Type sizes, in dp for a stable ledger grid under any font scale.
-    private static final float SIZE_CRUMB = 10.5f;
-    private static final float SIZE_META = 10f;
-    private static final float SIZE_FILTER = 13f;
-    private static final float SIZE_CATEGORY = 9.5f;
-    private static final float SIZE_ROW = 12.5f;
-    private static final float SIZE_DESCRIPTION = 10.5f;
-    private static final float SIZE_SHORTCUT = 10f;
-    private static final float SIZE_CAP_GLYPH = 11f;
-    private static final float SIZE_CAP_LABEL = 10.5f;
+    // Material 3's type scale (sp), in the palette's monospace face: the field is a search bar
+    // (body large), rows a dense list (body medium title, body small supporting line), chips,
+    // categories and meta labels (label medium / small).
+    private static final float M3_BODY_LARGE = 16f;
+    private static final float M3_BODY_MEDIUM = 14f;
+    private static final float M3_LABEL_SMALL = 11f;
+    private static final float SIZE_CRUMB = M3_LABEL_SMALL;
+    private static final float SIZE_META = M3_LABEL_SMALL;
+    private static final float SIZE_FILTER = M3_BODY_LARGE;
+    private static final float SIZE_CATEGORY = M3_LABEL_SMALL;
+    private static final float SIZE_ROW = M3_BODY_MEDIUM;
     /**
      * Smallest the search hint shrinks to before it ellipsizes: the category rules' size, the
      * smallest type this view already sets.
@@ -346,11 +271,29 @@ public final class CommandPaletteView extends View {
     private final Paint mFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint mMono = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    /** The system sans: the control bar's query line, count chip and tile names. */
+    private final TextPaint mSans = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+
+    // The rows' places, cached per rows list, so a draw allocates nothing once the arrays have
+    // grown to the rows.
+    private boolean mOverHostGlass;
+    private boolean[] mTileEntry = new boolean[0];
+    private float[] mTileLeftDp = new float[0];
+    private float[] mTileWidthDp = new float[0];
+    /** The row's content width, side pads included. */
+    private float mTileContentDp;
+    @Nullable private List<Row> mTileRows;
+    /** The width and type scale the chips were measured for: either changing measures them again. */
+    private float mTileFitWidth = -1f;
+    private float mTileFitScale = -1f;
+    private int mTileFill;
+    private int mTileBorder;
+    private int mTileFocusFill;
+    private int mTileFocusBorder;
+    private int mChipTint;
+    private final RectF mTileRect = new RectF();
     /** A contact's initial: the mono face, bold, in the primary. */
-    private final TextPaint mMonogram = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     /** The 1 px round on an app icon's bounds. */
-    private final Paint mMarkOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final android.graphics.Rect mInkBounds = new android.graphics.Rect();
     private final RectF mRect = new RectF();
     private final RectF mFrame = new RectF();
     private final Path mShadowClip = new Path();
@@ -369,21 +312,13 @@ public final class CommandPaletteView extends View {
      * into.
      */
     private final RectF mModalBounds = new RectF();
-    /** The caps' rects for the current draw; only the first {@link #mCapCount} are live. */
-    private final List<RectF> mCapRects = new ArrayList<>();
-    private int mCapCount;
-    /**
-     * Per cap, for the current draw: the left inset (padding, or the mark's inset), the gap after
-     * the glyph or mark, and the room the label gets. Grown, never shrunk, so a draw allocates
-     * nothing.
-     */
-    private float[] mCapLeft = new float[KEYCAP_COUNT];
-    private float[] mCapLeadGap = new float[KEYCAP_COUNT];
-    private float[] mCapLabelRoom = new float[KEYCAP_COUNT];
-    private float[] mCapSorted = new float[KEYCAP_COUNT];
+    /** {@link #mModalBounds} packed for {@link CommandPaletteTouchPolicy}. */
+    private final float[] mModalQuad = new float[4];
+    /** The keyboard and the dock, which take their own touches even inside the modal bounds. */
+    @Nullable private PassThroughSource mPassThrough;
     /**
      * The call chips of the visible rows, by row index. Rebuilt with every
-     * draw of the list, like the keycap rects, so a chip can only be tapped
+     * draw of the list, so a chip can only be tapped
      * where it was just painted.
      */
     private final SparseArray<RectF> mActionRects = new SparseArray<>();
@@ -396,21 +331,30 @@ public final class CommandPaletteView extends View {
     private int mOnSurfaceVariant;
     private int mMeta;
     private int mChipFill;
-    private int mCapLabel;
-    /** White on a dark chip, black on a light one, at {@link #MARK_OUTLINE_ALPHA}. */
-    private int mMarkOutlineColor;
-    /** The strip's cap height, and its glyph and label baseline below the cap's top. */
-    private float mCapHeight;
-    private float mCapBaseline;
-
+    /** The selected row: secondary container under on-secondary-container ink. */
+    private int mSelectedFill;
+    private int mSelectedInk;
+    private int mSelectedMeta;
     private float mRadius;
     private float mBodyAlpha;
-    private float mStripAlpha;
-    private float mStripOffset;
     private float mProgress;
 
     private List<Row> mRows = new ArrayList<>();
-    private List<Keycap> mKeycaps = new ArrayList<>();
+    /** The Glance line on the card's top edge, or null for none. */
+    @Nullable private GlanceReading.Line mGlance;
+    /** Whether the Glance line shows its offer to hide it in place of its item. */
+    private boolean mGlanceOffer;
+    private String mGlanceHideLabel = "";
+    /** Where the item, or the offer, was last drawn; empty when the line has neither. */
+    private final RectF mGlanceEndRect = new RectF();
+    /**
+     * The Glance line's two icons, the sky's and the item's, as the Home widget draws them. Made
+     * once after the line or the inks change, at the next draw, and kept; null for none.
+     */
+    @Nullable private Drawable mGlanceSky;
+    @Nullable private Drawable mGlanceItemIcon;
+    private boolean mGlanceIconsStale = true;
+    private int mWarm;
     private int mFocusIndex = -1;
     private String mMetaText = "";
     private String mCrumb = "";
@@ -439,13 +383,16 @@ public final class CommandPaletteView extends View {
     /** True while the offset is the finger's rather than the focused row's. */
     private boolean mUserScrolled;
     private boolean mDragging;
+    /** The finger went past the slop from a press on the row: its release is no tap. */
+    private boolean mMovedOnRow;
     /** Pending long-press callback, or null when none is armed. */
     @Nullable private Runnable mLongPress;
     /** Set once a long press has acted, so the following UP does not also tap the row. */
     private boolean mLongPressFired;
     private float mDownX;
     private float mDownY;
-    private float mLastTouchY;
+    private float mLastTouchX;
+    private final PaletteAccessibility mAccessibility;
     @Nullable private VelocityTracker mVelocity;
     private float mFlingVelocity;
     private final Runnable mFlingStep = this::stepFling;
@@ -455,13 +402,81 @@ public final class CommandPaletteView extends View {
         mDensity = context.getResources().getDisplayMetrics().density;
         mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         mMono.setTypeface(Typeface.MONOSPACE);
-        mMonogram.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        mSans.setTypeface(Typeface.DEFAULT);
         mStroke.setStyle(Paint.Style.STROKE);
         mStroke.setStrokeWidth(HAIRLINE * mDensity);
-        mMarkOutline.setStyle(Paint.Style.STROKE);
-        mMarkOutline.setStrokeWidth(1f);
         setClickable(true);
+        mAccessibility = new PaletteAccessibility(this);
+        ViewCompat.setAccessibilityDelegate(this, mAccessibility);
+        ViewCompat.setImportantForAccessibility(this, ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_YES);
         refreshPalette();
+    }
+
+    @Override
+    public boolean dispatchHoverEvent(MotionEvent event) {
+        // Touch exploration finds the virtual rows through hover events.
+        return mAccessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event);
+    }
+
+    /** Where the sheet's glass comes from: the in-app keyboard's palette, so the two match. */
+    public interface GlassBaseSource {
+        @ColorInt int glassBaseColor();
+
+        /** The tint's alpha over the backdrop: the dock's own unless the source wears another glass. */
+        default int glassBaseAlpha() {
+            return DEFAULT_GLASS_ALPHA;
+        }
+    }
+
+    /**
+     * What the palette's words stand on where its card rests, and the contrast they are held to:
+     * the glass is clear, so they are solved on what shows through it (Trmx's raised glass).
+     */
+    public interface InkGround {
+        /** The face the glass shows over {@code screenRect}, opaque; transparent while unread. */
+        @ColorInt int faceAt(@NonNull Rect screenRect);
+
+        /** The contrast body text is held to: the user's Contrast. */
+        double bodyTarget();
+    }
+
+    @Nullable private InkGround mInkGround;
+    /** The face last read where the card rests ({@link #reinkAtRest}); transparent for none. */
+    @ColorInt private int mInkFace = Color.TRANSPARENT;
+    @NonNull private final int[] mRestAt = new int[2];
+
+    /** Where the words are solved from on the next {@link #refreshPalette()}; null for the glass's tint. */
+    public void setInkGround(@Nullable InkGround ground) {
+        if (ground == mInkGround) return;
+        mInkGround = ground;
+        mInkFace = Color.TRANSPARENT;
+    }
+
+    /**
+     * The card came to rest: its words are solved again on the face read there when it moved.
+     * Posted from the landing frame, never from a draw.
+     */
+    private void reinkAtRest() {
+        InkGround ground = mInkGround;
+        if (ground == null || mFrame.isEmpty() || !isAttachedToWindow()) return;
+        getLocationOnScreen(mRestAt);
+        int face = ground.faceAt(new Rect(Math.round(mFrame.left) + mRestAt[0],
+            Math.round(mFrame.top) + mRestAt[1], Math.round(mFrame.right) + mRestAt[0],
+            Math.round(mFrame.bottom) + mRestAt[1]));
+        if (face == mInkFace) return;
+        mInkFace = face;
+        refreshPalette();
+    }
+
+    /** The glass base's alpha over the backdrop, the dock's own tint alpha. */
+    static final int DEFAULT_GLASS_ALPHA = 158;
+    private int mGlassAlpha = DEFAULT_GLASS_ALPHA;
+
+    @Nullable private GlassBaseSource mGlassBaseSource;
+
+    /** The sheet's glass from {@code source} on the next {@link #refreshPalette()}; null for the dock's. */
+    public void setGlassBaseSource(@Nullable GlassBaseSource source) {
+        mGlassBaseSource = source;
     }
 
     public void setCallbacks(@Nullable Callbacks callbacks) {
@@ -471,51 +486,66 @@ public final class CommandPaletteView extends View {
     /** Re-resolves every role. Called on theme, wallpaper-color and configuration changes. */
     public void refreshPalette() {
         Context context = getContext();
-        mGlassBase = InAppKeyboardPaletteFactory.resolveDockGlassBaseColor(context);
-        mPrimary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary,
-            ContextCompat.getColor(context, R.color.termux_primary));
-        int onSurface = MaterialColors.getColor(context,
-            com.google.android.material.R.attr.colorOnSurface,
-            ContextCompat.getColor(context, R.color.termux_on_surface));
-        int onSurfaceVariant = MaterialColors.getColor(context,
-            com.google.android.material.R.attr.colorOnSurfaceVariant,
-            ColorUtils.blendARGB(onSurface, mGlassBase, 0.28f));
-        int surfaceContainerHigh = MaterialColors.getColor(context,
-            com.google.android.material.R.attr.colorSurfaceContainerHigh,
-            ColorUtils.blendARGB(mGlassBase, onSurface, 0.10f));
+        GlassBaseSource source = mGlassBaseSource;
+        mGlassBase = source != null ? source.glassBaseColor()
+            : InAppKeyboardPaletteFactory.resolveDockGlassBaseColor(context);
+        mGlassAlpha = source != null ? Math.max(0, Math.min(255, source.glassBaseAlpha()))
+            : DEFAULT_GLASS_ALPHA;
+        // Roles through the launcher's scheme while it owns the chrome, as the rest of it reads them.
+        CommandPaletteRoles roles = CommandPaletteRoles.resolve(context, mGlassBase);
+        mPrimary = roles.primary;
+        int onSurface = roles.onSurface;
+        int onSurfaceVariant = roles.onSurfaceVariant;
 
         // Reference background for the contrast pass: the glass tint plus its darkening
         // gradient, composited down to something opaque to measure against.
         int overGlass = ColorUtils.compositeColors(
             ColorUtils.setAlphaComponent(GlassTokens.SHADE, 40), mGlassBase);
-        mOnSurface = InAppKeyboardPaletteFactory.ensureContrast(onSurface, overGlass);
-        mOnSurfaceVariant = InAppKeyboardPaletteFactory.ensureContrast(onSurfaceVariant, overGlass);
+        // On clear glass the words stand on what shows through it, read where the card rests, and
+        // are held to the user's Contrast; else on the tint, at the keycaps' floor.
+        InkGround ground = mInkGround;
+        double target = ground != null ? ground.bodyTarget() : InAppKeyboardPaletteFactory.TEXT_CONTRAST;
+        if (Color.alpha(mInkFace) != 0) overGlass = mInkFace;
+        mOnSurface = InAppKeyboardPaletteFactory.ensureContrast(onSurface, overGlass, target);
+        mOnSurfaceVariant = InAppKeyboardPaletteFactory.ensureContrast(onSurfaceVariant, overGlass, target);
         mMeta = ColorUtils.setAlphaComponent(mOnSurfaceVariant, 212);
-        mPrimary = InAppKeyboardPaletteFactory.ensureContrast(mPrimary, overGlass);
+        mPrimary = InAppKeyboardPaletteFactory.ensureContrast(mPrimary, overGlass, target);
 
-        // Keycaps use the keyboard's chip recipe, so their labels are checked against the
-        // chip composited over the glass rather than over the glass alone.
-        mChipFill = ColorUtils.setAlphaComponent(surfaceContainerHigh, 160);
-        int capOverGlass = ColorUtils.compositeColors(mChipFill, overGlass);
-        mCapLabel = InAppKeyboardPaletteFactory.ensureContrast(onSurface, capOverGlass);
-        mMarkOutlineColor = ColorUtils.setAlphaComponent(
-            ColorUtils.calculateLuminance(capOverGlass) < 0.5 ? Color.WHITE : Color.BLACK,
-            MARK_OUTLINE_ALPHA);
-        // A configuration change can move the font scale under the measured caps.
-        measureKeycaps();
+        // The selected row and its chip sit on the secondary container (Material's selected
+        // pair), opaque. Ink is checked against that fill.
+        int chipOverGlass = roles.secondaryContainer | 0xFF000000;
+        mChipFill = chipOverGlass;
+        mSelectedFill = chipOverGlass;
+        mSelectedInk = InAppKeyboardPaletteFactory.ensureContrast(roles.onSecondaryContainer,
+            chipOverGlass, target);
+        mSelectedMeta = ColorUtils.setAlphaComponent(mSelectedInk, 212);
+        // Tiles are a faint wash of the ink with its own hairline; the selected one takes the
+        // scheme accent's tint and outline.
+        mTileFill = ColorUtils.setAlphaComponent(mOnSurface, 15);
+        mTileBorder = ColorUtils.setAlphaComponent(mOnSurface, 26);
+        mTileFocusFill = ColorUtils.setAlphaComponent(mPrimary, 46);
+        mTileFocusBorder = ColorUtils.setAlphaComponent(mPrimary, 200);
+        mChipTint = ColorUtils.setAlphaComponent(mOnSurface, 20);
+        // The sun and a caution wear the widgets' warm accent, checked like the other inks.
+        mWarm = InAppKeyboardPaletteFactory.ensureContrast(
+            ContextCompat.getColor(context, R.color.termux_place_display), overGlass, target);
+        mGlanceIconsStale = true;
         invalidate();
     }
 
-    /** Sets the animated rectangle and the fades driven by the sprout progress. */
-    public void setFrame(@NonNull RectF frame, float radius, float bodyAlpha, float stripAlpha,
-                         float stripOffsetPx, float progress) {
+    /** Sets the animated rectangle and the content's fade driven by the sprout progress. */
+    public void setFrame(@NonNull RectF frame, float radius, float bodyAlpha, float progress) {
         mFrame.set(frame);
         mRadius = radius;
         mFramePathDirty = true;
         mBodyAlpha = clamp01(bodyAlpha);
-        mStripAlpha = clamp01(stripAlpha);
-        mStripOffset = stripOffsetPx;
+        float previousProgress = mProgress;
         mProgress = clamp01(progress);
+        // Landed: the words take the ink that reads where the card rests.
+        if (previousProgress < 1f && mProgress >= 1f && mInkGround != null) post(this::reinkAtRest);
+        // Only the palette appearing or going away changes what a screen reader can reach; the
+        // frames in between would flood it with events.
+        if ((previousProgress > 0.01f) != (mProgress > 0.01f)) mAccessibility.invalidateRoot();
         invalidate();
     }
 
@@ -525,15 +555,31 @@ public final class CommandPaletteView extends View {
      */
     public void setModalBounds(@NonNull RectF bounds) {
         mModalBounds.set(bounds);
+        mModalQuad[0] = bounds.left;
+        mModalQuad[1] = bounds.top;
+        mModalQuad[2] = bounds.right;
+        mModalQuad[3] = bounds.bottom;
+    }
+
+    /** What lies inside the modal bounds and still takes its own touches (see the source). */
+    public void setPassThroughSource(@Nullable PassThroughSource source) {
+        mPassThrough = source;
     }
 
     public void setRows(@NonNull List<Row> rows, int focusIndex) {
-        // Any focus move or result change hands the viewport back to the focused row.
-        if (focusIndex != mFocusIndex || rows != mRows) resetScroll();
+        // New results start the row over; a focus move hands the viewport back to the focused
+        // chip from where it stands, so a chip already in view keeps the scroll.
+        if (rows != mRows) {
+            resetScroll();
+        } else if (focusIndex != mFocusIndex) {
+            abortFling();
+            mUserScrolled = false;
+        }
         mRows = rows;
         mFocusIndex = focusIndex;
         // Chips are laid out by the next draw; until then none is tappable.
         mActionRects.clear();
+        mAccessibility.invalidateRoot();
         invalidate();
     }
 
@@ -544,44 +590,10 @@ public final class CommandPaletteView extends View {
         mScrollOffset = 0f;
     }
 
-    public void setKeycaps(@NonNull List<Keycap> keycaps) {
-        if (keycaps == mKeycaps) return;
-        mKeycaps = keycaps;
-        measureKeycaps();
-        invalidate();
-    }
-
-    /**
-     * Measures what the strip draws once, when the caps or the type scale change: the cap height
-     * and baseline, every glyph and label width, and where each initial's ink is centred.
-     */
-    private void measureKeycaps() {
-        mMono.setLetterSpacing(0f);
-        mMono.setTextSize(sp(SIZE_CAP_GLYPH));
-        Paint.FontMetrics metrics = mMono.getFontMetrics();
-        float line = metrics.descent - metrics.ascent;
-        mCapHeight = dp(CAP_PAD_V) * 2f + line;
-        mCapBaseline = (mCapHeight - line) / 2f - metrics.ascent;
-        mMonogram.setTextSize(Math.min(sp(SIZE_MONOGRAM), dp(MAX_MONOGRAM)));
-        for (Keycap keycap : mKeycaps) {
-            mMono.setTextSize(sp(SIZE_CAP_GLYPH));
-            keycap.mGlyphWidth = mMono.measureText(keycap.glyph);
-            mMono.setTextSize(sp(SIZE_CAP_LABEL));
-            keycap.mLabelWidth = mMono.measureText(keycap.label);
-            keycap.mFitted = null;
-            keycap.mFitWidth = -1f;
-            if (keycap.initial.isEmpty()) continue;
-            // Centred on the letter's ink rather than the font's ascent, so a capital sits in
-            // the middle of its disc instead of riding high.
-            mMonogram.getTextBounds(keycap.initial, 0, keycap.initial.length(), mInkBounds);
-            keycap.mInitialDx = mInkBounds.left + mInkBounds.width() / 2f;
-            keycap.mInitialDy = mInkBounds.top + mInkBounds.height() / 2f;
-        }
-    }
-
     public void setHeader(@NonNull String metaText, @NonNull String crumb) {
         mMetaText = metaText;
         mCrumb = crumb;
+        mAccessibility.invalidateRoot();
         invalidate();
     }
 
@@ -589,6 +601,7 @@ public final class CommandPaletteView extends View {
         mQuery = query;
         mQueryPlaceholder = placeholder;
         restartCaret();
+        mAccessibility.invalidateRoot();
         invalidate();
     }
 
@@ -643,6 +656,7 @@ public final class CommandPaletteView extends View {
         mArgumentPlaceholder = placeholder;
         mArgumentValue = value;
         restartCaret();
+        mAccessibility.invalidateRoot();
         invalidate();
     }
 
@@ -652,52 +666,179 @@ public final class CommandPaletteView extends View {
      * would land in whatever the user is composing, so it is drawn over the terminal instead.
      */
     /**
-     * Height the current content wants, before the host clamps it. Includes the chrome rows so
-     * the caller can target the height spring directly.
-     */
-    public float measuredContentHeight() {
-        float height = chromeHeight() + listContentHeight();
-        if (mArgumentMode) height += dp(ARG_ROW_H);
-        return height;
-    }
-
-    /**
      * The filter row: what the palette is with no rows under it, and so the floor the height
      * spring collapses to when the query is empty.
      */
+    /** The palette's own rows around the list: the filter row under it, and the Glance line over it while shown. */
     public float chromeHeight() {
-        return dp(FILTER_ROW_H);
+        return dp(FILTER_ROW_H) + (mGlance != null ? dp(GLANCE_H) : 0f);
     }
 
-    private float listContentHeight() {
-        float total = 0f;
-        for (int i = 0; i < mRows.size(); i++) total += rowHeight(i);
-        return total;
+    /**
+     * Shows {@code line} on the card's top edge, or takes the line away with null. {@code offer}
+     * swaps its item for {@code hideLabel}, the offer a long press on the line asks for.
+     */
+    public void setGlance(@Nullable GlanceReading.Line line, boolean offer,
+                          @NonNull String hideLabel) {
+        boolean same = line == null ? mGlance == null : line.sameAs(mGlance);
+        if (same && offer == mGlanceOffer && hideLabel.equals(mGlanceHideLabel)) return;
+        mGlance = line;
+        mGlanceOffer = offer;
+        mGlanceHideLabel = hideLabel;
+        mGlanceEndRect.setEmpty();
+        mGlanceIconsStale = true;
+        mAccessibility.invalidateRoot();
+        invalidate();
     }
 
-    private float rowHeight(int index) {
-        Row row = mRows.get(index);
-        if (row.kind != KIND_ENTRY) return dp(CATEGORY_H);
-        float height = dp(ROW_PAD_V) * 2f + lineHeight(SIZE_ROW);
-        if (index == mFocusIndex && row.description != null && !row.description.isEmpty())
-            height += lineHeight(SIZE_DESCRIPTION);
-        return height;
+    /** Makes the line's icons again after the line or the inks moved. */
+    private void ensureGlanceIcons(@NonNull GlanceReading.Line line) {
+        if (!mGlanceIconsStale) return;
+        mGlanceIconsStale = false;
+        mGlanceSky = null;
+        mGlanceItemIcon = null;
+        com.termux.app.statusbar.WeatherIcons.Icon sky = line.weatherGlyph.isEmpty() ? null
+            : com.termux.app.statusbar.WeatherIcons.forKey(line.weatherGlyph);
+        if (sky != null) {
+            // The widget's quiet sky: the cloud in the line's ink, the sun or moon in its accent.
+            com.termux.app.statusbar.WeatherIconDrawable drawable =
+                new com.termux.app.statusbar.WeatherIconDrawable(getContext());
+            drawable.set(sky, com.termux.app.statusbar.WeatherPalette.of(
+                com.termux.app.statusbar.WeatherPalette.Mode.QUIET, mPrimary, mOnSurfaceVariant,
+                line.sky == GlanceReading.Sky.SUN ? mWarm : mPrimary));
+            mGlanceSky = drawable;
+        }
+        mGlanceItemIcon = com.termux.app.launcher.widget.builtin.WidgetIcons.drawable(getContext(),
+            line.itemGlyph, line.itemCaution ? mWarm : mOnSurface);
     }
 
-    private float lineHeight(float sizeDp) {
-        mMono.setTextSize(sp(sizeDp));
-        Paint.FontMetrics metrics = mMono.getFontMetrics();
-        return metrics.descent - metrics.ascent;
+    /** Whether the Glance line is shown. */
+    public boolean showsGlance() {
+        return mGlance != null;
+    }
+
+    /** The Glance line's band in view coordinates; empty when it is not shown. */
+    @NonNull
+    RectF glanceBand() {
+        RectF band = new RectF();
+        if (mGlance != null)
+            band.set(mFrame.left, mFrame.top, mFrame.right, listTop());
+        return band;
+    }
+
+    /** The filter row's band in view coordinates: the card's bottom edge, over the argument row. */
+    @NonNull
+    RectF filterBand() {
+        float top = filterTop();
+        return new RectF(mFrame.left, top, mFrame.right, top + dp(FILTER_ROW_H));
+    }
+
+    /** The row of chips' height, its pads included; 0 with no rows. */
+    private float rowsHeight() {
+        return dp(CommandPaletteTiles.rowHeight(mRows.size()));
+    }
+
+    /**
+     * Draws the content only, over a glass the host lays under the frame (the floating card's
+     * under Trmx). Set by the controller on each show.
+     */
+    public void setOverHostGlass(boolean over) {
+        if (mOverHostGlass == over) return;
+        mOverHostGlass = over;
+        invalidate();
+    }
+
+    /** What the results want of the card: one row of chips, which scrolls sideways inside. */
+    public float wantedResultsHeight() {
+        return rowsHeight();
+    }
+
+    /** The width the rows are laid against: the settled frame's. */
+    private float tileLayoutWidth() {
+        return mOpenFrameWidth > 0f ? mOpenFrameWidth : mFrame.width();
+    }
+
+    /**
+     * Measures and places the chips when the list, the open width or the type scale changed;
+     * else a compare. A chip is as wide as the wider of its name and its chord; a category or a
+     * notice is a label as wide as its words, no wider than the row.
+     */
+    private void ensureTiles() {
+        float width = tileLayoutWidth();
+        float scale = sp(1f);
+        if (mTileRows == mRows && mTileFitWidth == width && mTileFitScale == scale) return;
+        int count = mRows.size();
+        if (mTileEntry.length < count) {
+            mTileEntry = new boolean[count];
+            mTileLeftDp = new float[count];
+            mTileWidthDp = new float[count];
+        }
+        float room = width / mDensity - 2f * CommandPaletteTiles.SIDE_PAD_DP;
+        for (int i = 0; i < count; i++) {
+            Row row = mRows.get(i);
+            mTileEntry[i] = row.kind == KIND_ENTRY;
+            if (mTileEntry[i]) {
+                mSans.setTextSize(sp(SIZE_ROW));
+                float words = mSans.measureText(row.primary);
+                if (!row.detail.isEmpty()) {
+                    mSans.setTextSize(sp(SIZE_META));
+                    words = Math.max(words, mSans.measureText(row.detail));
+                }
+                mTileWidthDp[i] = CommandPaletteTiles.chipWidth(words / mDensity, row.icon != null,
+                    row.action != null);
+            } else {
+                mTileWidthDp[i] = CommandPaletteTiles.labelWidth(labelWords(row) / mDensity, room);
+            }
+        }
+        mTileContentDp = CommandPaletteTiles.layout(mTileWidthDp, count, mTileLeftDp);
+        mTileRows = mRows;
+        mTileFitWidth = width;
+        mTileFitScale = scale;
+    }
+
+    /** A label's words as drawn ({@link #drawLabel}), px wide. */
+    private float labelWords(@NonNull Row row) {
+        TextPaint paint = labelPaint(row);
+        float words = paint.measureText(row.primary);
+        paint.setLetterSpacing(0f);
+        return words;
+    }
+
+    /** The paint a label is drawn in: a category in the mono face, spaced; a notice in the sans. */
+    @NonNull
+    private TextPaint labelPaint(@NonNull Row row) {
+        if (row.kind == KIND_CATEGORY) {
+            mMono.setTextSize(sp(SIZE_CATEGORY));
+            mMono.setLetterSpacing(0.1f);
+            return mMono;
+        }
+        mSans.setTextSize(sp(SIZE_ROW));
+        mSans.setLetterSpacing(0f);
+        return mSans;
+    }
+
+    /** Left of row {@code index} from the row's start, unscrolled. */
+    private float contentLeft(int index) {
+        ensureTiles();
+        return index >= mRows.size() ? dp(mTileContentDp) : dp(mTileLeftDp[index]);
+    }
+
+    /** Row {@code index} in view coordinates, its left at {@code left}, into {@link #mTileRect}. */
+    private RectF tileRect(int index, float left) {
+        float top = listTop() + dp(CommandPaletteTiles.VERTICAL_PAD_DP);
+        mTileRect.set(left, top, left + dp(mTileWidthDp[index]),
+            top + dp(CommandPaletteTiles.TILE_H_DP));
+        return mTileRect;
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         if (mFrame.isEmpty() || mProgress <= 0.001f) return;
 
-        drawSurface(canvas);
+        // Over the host's glass the content is all there is: no fill, shadow or rim of its own.
+        if (!mOverHostGlass) drawSurface(canvas);
         if (mBodyAlpha > 0.004f) drawBody(canvas);
-        drawRim(canvas);
-        if (mStripAlpha > 0.004f) drawStrip(canvas);
+        if (!mOverHostGlass) drawRim(canvas);
     }
 
     // The spec's `0 18px 40px` drop shadow used to be faked with three concentric black rounded
@@ -706,16 +847,71 @@ public final class CommandPaletteView extends View {
     // stacked panels behind the search box rather than one floating rectangle. The rim and the
     // backdrop blur carry the separation on their own.
 
+    /**
+     * A gradient kept until where it stands or its colours change: a redraw for the caret's blink
+     * makes none. Each counts what it made, for a test.
+     */
+    private static final class KeptGradient {
+        @Nullable private Shader mShader;
+        private float mA = Float.NaN;
+        private float mB;
+        private float mC;
+        private int mFrom;
+        private int mTo;
+        int made;
+
+        /** A vertical gradient from {@code from} at {@code top} to {@code to} at {@code bottom}. */
+        @NonNull
+        Shader vertical(float top, float bottom, int from, int to) {
+            if (mShader == null || top != mA || bottom != mB || from != mFrom || to != mTo) {
+                mShader = new LinearGradient(0f, top, 0f, bottom, from, to, Shader.TileMode.CLAMP);
+                mA = top;
+                mB = bottom;
+                mFrom = from;
+                mTo = to;
+                made++;
+            }
+            return mShader;
+        }
+
+        /** The glass's specular glow: {@code centre} at its middle, gone by {@code radius}. */
+        @NonNull
+        Shader specular(float x, float y, float radius, int centre) {
+            if (mShader == null || x != mA || y != mB || radius != mC || centre != mFrom) {
+                mShader = new RadialGradient(x, y, radius,
+                    new int[] {centre, ColorUtils.setAlphaComponent(centre, 0), Color.TRANSPARENT},
+                    new float[] {0f, 0.68f, 1f}, Shader.TileMode.CLAMP);
+                mA = x;
+                mB = y;
+                mC = radius;
+                mFrom = centre;
+                made++;
+            }
+            return mShader;
+        }
+    }
+
+    @NonNull private final KeptGradient mSurfaceLight = new KeptGradient();
+    @NonNull private final KeptGradient mSpecular = new KeptGradient();
+    @NonNull private final KeptGradient mChipLight = new KeptGradient();
+
+    /** How many gradients the palette has made: a redraw that moved and recoloured nothing makes none. */
+    @androidx.annotation.VisibleForTesting
+    int gradientsMadeForTest() {
+        return mSurfaceLight.made + mSpecular.made + mChipLight.made;
+    }
+
     private void drawSurface(@NonNull Canvas canvas) {
         drawDropShadow(canvas);
-        // Glass base at the dock's own tint alpha, then the vertical light model over it.
+        // Glass base at its source's tint alpha (the dock's own, or Global's at the sheets' floor
+        // under Trmx), then the vertical light model over it.
         mFill.setShader(null);
-        mFill.setColor(ColorUtils.setAlphaComponent(mGlassBase, 158));
+        mFill.setColor(ColorUtils.setAlphaComponent(mGlassBase, mGlassAlpha));
         canvas.drawRoundRect(mFrame, mRadius, mRadius, mFill);
 
-        mFill.setShader(new LinearGradient(0f, mFrame.top, 0f, mFrame.bottom,
+        mFill.setShader(mSurfaceLight.vertical(mFrame.top, mFrame.bottom,
             ColorUtils.setAlphaComponent(GlassTokens.HIGHLIGHT, 20),
-            ColorUtils.setAlphaComponent(GlassTokens.SHADE, 46), Shader.TileMode.CLAMP));
+            ColorUtils.setAlphaComponent(GlassTokens.SHADE, 46)));
         canvas.drawRoundRect(mFrame, mRadius, mRadius, mFill);
         mFill.setShader(null);
 
@@ -723,11 +919,10 @@ public final class CommandPaletteView extends View {
         clipToFrame(canvas);
         float specularAlpha = 0.35f + 0.5f * mProgress;
         int specular = ColorUtils.setAlphaComponent(GlassTokens.HIGHLIGHT, Math.round(33f * specularAlpha));
-        mFill.setShader(new RadialGradient(
-            mFrame.left + mFrame.width() * 0.62f, mFrame.top + mFrame.height() * 0.18f,
-            dp(SPECULAR_RADIUS),
-            new int[] {specular, ColorUtils.setAlphaComponent(specular, 0), Color.TRANSPARENT},
-            new float[] {0f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+        // The paint's alpha modulates the shader: set here, not inherited from the fills above.
+        mFill.setColor(ColorUtils.setAlphaComponent(mGlassBase, mGlassAlpha));
+        mFill.setShader(mSpecular.specular(mFrame.left + mFrame.width() * 0.62f,
+            mFrame.top + mFrame.height() * 0.18f, dp(SPECULAR_RADIUS), specular));
         canvas.drawRect(mFrame, mFill);
         mFill.setShader(null);
         canvas.restoreToCount(save);
@@ -797,32 +992,50 @@ public final class CommandPaletteView extends View {
         int save = canvas.save();
         clipToFrame(canvas);
         int alpha = Math.round(255f * mBodyAlpha);
+        // The query line is the system sans.
+        TextPaint t = mSans;
 
-        // One surface, no title bar: the filter row is the top edge, with the crumb and result
-        // meta right-aligned inside it instead of on a row of their own.
-        float filterBottom = mFrame.top + dp(FILTER_ROW_H);
-        drawHairline(canvas, filterBottom, ColorUtils.setAlphaComponent(GlassTokens.HIGHLIGHT, 26), alpha);
-        mMono.setTextSize(sp(SIZE_FILTER));
-        mMono.setLetterSpacing(0f);
-        mMono.setColor(withBodyAlpha(mPrimary, alpha));
-        float promptBaseline = baseline(mFrame.top, dp(FILTER_ROW_H), mMono);
-        canvas.drawText("❯", mFrame.left + dp(ROW_PAD_LEFT), promptBaseline, mMono);
-        float queryStart = mFrame.left + dp(ROW_PAD_LEFT) + mMono.measureText("❯ ");
+        // One surface, no title bar: the filter row is the bottom edge, beside the keyboard, with
+        // the crumb and result meta right-aligned inside it instead of on a row of their own. The
+        // row of chips stands on it, the best match first.
+        float filterTop = filterTop();
+        drawHairline(canvas, filterTop, ColorUtils.setAlphaComponent(GlassTokens.HIGHLIGHT, 26), alpha);
+        t.setTextSize(sp(SIZE_FILTER));
+        t.setLetterSpacing(0f);
+        t.setColor(withBodyAlpha(mPrimary, alpha));
+        float promptBaseline = baseline(filterTop, dp(FILTER_ROW_H), t);
+        canvas.drawText("❯", mFrame.left + dp(ROW_PAD_LEFT), promptBaseline, t);
+        float queryStart = mFrame.left + dp(ROW_PAD_LEFT) + t.measureText("❯ ");
 
-        mMono.setTextSize(sp(SIZE_META));
-        mMono.setColor(withBodyAlpha(mMeta, alpha));
-        float metaWidth = mMono.measureText(mMetaText);
-        canvas.drawText(mMetaText, mFrame.right - dp(ROW_PAD_RIGHT) - metaWidth,
-            promptBaseline, mMono);
+        t.setTextSize(sp(SIZE_META));
+        t.setColor(withBodyAlpha(mMeta, alpha));
+        float metaWidth = t.measureText(mMetaText);
+        if (metaWidth > 0f) {
+            // The count reads as a small chip at the line's end.
+            float chipPad = dp(8f);
+            float chipH = lineHeightOf(t) + dp(6f);
+            float chipRight = mFrame.right - dp(ROW_PAD_RIGHT);
+            float chipMid = filterTop + dp(FILTER_ROW_H) / 2f;
+            mRect.set(chipRight - metaWidth - 2f * chipPad, chipMid - chipH / 2f, chipRight,
+                chipMid + chipH / 2f);
+            mFill.setShader(null);
+            mFill.setColor(withBodyAlpha(mChipTint, alpha));
+            canvas.drawRoundRect(mRect, chipH / 2f, chipH / 2f, mFill);
+            canvas.drawText(mMetaText, mRect.left + chipPad, promptBaseline, t);
+            metaWidth += 2f * chipPad;
+        } else {
+            canvas.drawText(mMetaText, mFrame.right - dp(ROW_PAD_RIGHT) - metaWidth,
+                promptBaseline, t);
+        }
         float queryEnd = mFrame.right - dp(ROW_PAD_RIGHT)
             - (metaWidth > 0f ? metaWidth + dp(8f) : 0f);
 
         if (!mCrumb.isEmpty()) {
-            mMono.setTextSize(sp(SIZE_CRUMB));
-            mMono.setColor(withBodyAlpha(mOnSurfaceVariant, alpha));
-            String crumb = ellipsize(mMono, "/ " + mCrumb, (queryEnd - queryStart) * 0.5f);
-            float crumbWidth = mMono.measureText(crumb);
-            canvas.drawText(crumb, queryEnd - crumbWidth, promptBaseline, mMono);
+            t.setTextSize(sp(SIZE_CRUMB));
+            t.setColor(withBodyAlpha(mOnSurfaceVariant, alpha));
+            String crumb = ellipsize(t, "/ " + mCrumb, (queryEnd - queryStart) * 0.5f);
+            float crumbWidth = t.measureText(crumb);
+            canvas.drawText(crumb, queryEnd - crumbWidth, promptBaseline, t);
             queryEnd -= crumbWidth + dp(8f);
         }
 
@@ -832,25 +1045,25 @@ public final class CommandPaletteView extends View {
         float textStart = showPlaceholder ? queryStart + dp(CARET_W) + dp(5f) : queryStart;
         if (showPlaceholder) {
             // The hint reads from its start, so it shortens at its end; typed text keeps its end.
-            mMono.setTextSize(placeholderTextSize(textStart - mFrame.left,
+            t.setTextSize(placeholderTextSize(t, textStart - mFrame.left,
                 metaWidth > 0f ? metaWidth + dp(8f) : 0f));
-            mMono.setColor(withBodyAlpha(mMeta, alpha));
-            canvas.drawText(ellipsize(mMono, mQueryPlaceholder, queryEnd - textStart),
-                textStart, promptBaseline, mMono);
-            mMono.setTextSize(sp(SIZE_FILTER));
+            t.setColor(withBodyAlpha(mMeta, alpha));
+            canvas.drawText(ellipsize(t, mQueryPlaceholder, queryEnd - textStart),
+                textStart, promptBaseline, t);
+            t.setTextSize(sp(SIZE_FILTER));
         } else {
-            mMono.setTextSize(sp(SIZE_FILTER));
-            mMono.setColor(withBodyAlpha(mOnSurface, alpha));
-            canvas.drawText(ellipsizeStart(mMono, mQuery, queryEnd - textStart),
-                textStart, promptBaseline, mMono);
+            t.setTextSize(sp(SIZE_FILTER));
+            t.setColor(withBodyAlpha(mOnSurface, alpha));
+            canvas.drawText(ellipsizeStart(t, mQuery, queryEnd - textStart),
+                textStart, promptBaseline, t);
         }
         drawCaret(canvas, showPlaceholder ? queryStart
-            : queryStart + Math.min(measureToCursor(mMono, mQuery), queryEnd - queryStart),
-            promptBaseline, alpha);
+            : queryStart + Math.min(measureToCursor(t, mQuery), queryEnd - queryStart),
+            promptBaseline, t, alpha);
 
-        float listBottom = listBottom();
-        drawList(canvas, filterBottom, listBottom, alpha);
-        if (mArgumentMode) drawArgumentRow(canvas, listBottom, alpha);
+        if (mGlance != null) drawGlance(canvas, mGlance, mFrame.top, alpha);
+        drawList(canvas, listTop(), listBottom(), alpha);
+        if (mArgumentMode) drawArgumentRow(canvas, argumentTop(), alpha);
         canvas.restoreToCount(save);
     }
 
@@ -864,14 +1077,14 @@ public final class CommandPaletteView extends View {
      * @param lead     frame edge to where the hint starts
      * @param trailing room the meta text takes at the right, gap included
      */
-    private float placeholderTextSize(float lead, float trailing) {
+    private float placeholderTextSize(@NonNull TextPaint paint, float lead, float trailing) {
         float frameWidth = mOpenFrameWidth > 0f ? mOpenFrameWidth : mFrame.width();
         if (frameWidth == mPlaceholderFitWidth && mQueryPlaceholder.equals(mPlaceholderFitText))
             return mPlaceholderSize;
         float available = frameWidth - lead - dp(ROW_PAD_RIGHT) - trailing;
         float full = sp(SIZE_FILTER);
-        mMono.setTextSize(full);
-        float natural = mMono.measureText(mQueryPlaceholder);
+        paint.setTextSize(full);
+        float natural = paint.measureText(mQueryPlaceholder);
         mPlaceholderSize = natural <= available || available <= 0f ? full
             : Math.max(sp(SIZE_PLACEHOLDER_MIN), full * available / natural);
         mPlaceholderFitWidth = frameWidth;
@@ -879,127 +1092,243 @@ public final class CommandPaletteView extends View {
         return mPlaceholderSize;
     }
 
+    /** The list starts under the Glance line, or on the card's top edge without one. */
     private float listTop() {
-        return mFrame.top + dp(FILTER_ROW_H);
+        return mFrame.top + (mGlance != null ? dp(GLANCE_H) : 0f);
     }
 
+    /** The argument row stands on the card's bottom edge while an action asks for one. */
+    private float argumentTop() {
+        return mFrame.bottom - dp(ARG_ROW_H);
+    }
+
+    /** The filter row stands on the card's bottom edge, over the argument row when there is one. */
+    private float filterTop() {
+        return (mArgumentMode ? argumentTop() : mFrame.bottom) - dp(FILTER_ROW_H);
+    }
+
+    /**
+     * The Glance line: the date, then the sky's glyph and the temperature, at the start; the one
+     * item with its glyph at the end, or the offer to hide the line. The date and the weather
+     * keep their room and the item's words give way.
+     */
+    private void drawGlance(@NonNull Canvas canvas, @NonNull GlanceReading.Line line, float top,
+                            int alpha) {
+        TextPaint t = mSans;
+        float height = dp(GLANCE_H);
+        t.setLetterSpacing(0f);
+        t.setTextSize(sp(SIZE_ROW));
+        float baseline = baseline(top, height, t);
+        float x = mFrame.left + dp(ROW_PAD_LEFT);
+        t.setColor(withBodyAlpha(mOnSurface, alpha));
+        canvas.drawText(line.date, x, baseline, t);
+        x += t.measureText(line.date);
+        ensureGlanceIcons(line);
+        if (line.hasWeather()) {
+            x += dp(GLANCE_GAP);
+            x += drawGlanceIcon(canvas, mGlanceSky, x, top, height, alpha);
+            canvas.drawText(line.temp, x, baseline, t);
+            x += t.measureText(line.temp);
+        }
+        float right = mFrame.right - dp(ROW_PAD_RIGHT);
+        float room = right - x - dp(GLANCE_GAP);
+        mGlanceEndRect.setEmpty();
+        if (mGlanceOffer) {
+            // The offer is a chip, so it reads as the one thing on the line to press.
+            t.setTextSize(sp(SIZE_META));
+            float pad = dp(10f);
+            float chipH = lineHeightOf(t) + dp(10f);
+            String label = ellipsize(t, mGlanceHideLabel, Math.max(0f, room - 2f * pad));
+            float width = t.measureText(label) + 2f * pad;
+            float mid = top + height / 2f;
+            mGlanceEndRect.set(right - width, mid - chipH / 2f, right, mid + chipH / 2f);
+            mFill.setShader(null);
+            // Material's selected pair, opaque: the one thing on the line to press has to read.
+            mFill.setColor(withBodyAlpha(mSelectedFill, alpha));
+            canvas.drawRoundRect(mGlanceEndRect, chipH / 2f, chipH / 2f, mFill);
+            t.setColor(withBodyAlpha(mSelectedInk, alpha));
+            canvas.drawText(label, mGlanceEndRect.left + pad, baseline(top, height, t), t);
+            return;
+        }
+        if (!line.hasItem()) return;
+        // The item is what the line is for, so it wears the names' ink, a size under them.
+        float iconWidth = mGlanceItemIcon == null ? 0f : dp(GLANCE_ICON + GLANCE_ICON_GAP);
+        float wordsRoom = room - iconWidth;
+        if (wordsRoom < dp(GLANCE_ITEM_MIN)) return;
+        t.setTextSize(sp(SIZE_META + 2f));
+        String words = ellipsize(t, line.item, wordsRoom);
+        float wordsWidth = t.measureText(words);
+        float start = right - wordsWidth - iconWidth;
+        drawGlanceIcon(canvas, mGlanceItemIcon, start, top, height, alpha);
+        t.setColor(withBodyAlpha(line.itemCaution ? mWarm : mOnSurface, alpha));
+        canvas.drawText(words, right - wordsWidth, baseline(top, height, t), t);
+        mGlanceEndRect.set(start, top, right, top + height);
+    }
+
+    /**
+     * Draws a Glance icon in its square at {@code x}, centred in the line, and returns the width
+     * it and its gap took; 0 with no icon.
+     */
+    private float drawGlanceIcon(@NonNull Canvas canvas, @Nullable Drawable icon, float x,
+                                 float top, float height, int alpha) {
+        if (icon == null) return 0f;
+        float side = dp(GLANCE_ICON);
+        float iconTop = top + (height - side) / 2f;
+        icon.setBounds(Math.round(x), Math.round(iconTop), Math.round(x + side),
+            Math.round(iconTop + side));
+        icon.setAlpha(alpha);
+        icon.draw(canvas);
+        return side + dp(GLANCE_ICON_GAP);
+    }
+
+    /** Where the row's own start stands in view coordinates, scrolled. */
+    private float listOrigin() {
+        return mFrame.left - mScrollOffset;
+    }
+
+    /** The row ends on the filter row. */
     private float listBottom() {
-        return mArgumentMode ? mFrame.bottom - dp(ARG_ROW_H) : mFrame.bottom;
+        return filterTop();
     }
 
     private float maxScroll() {
-        return Math.max(0f, listContentHeight() - (listBottom() - listTop()));
+        return Math.max(0f, scrollExtent() - mFrame.width());
+    }
+
+    /** How far the row scrolls: its chips and no more. */
+    private float scrollExtent() {
+        ensureTiles();
+        return dp(mTileContentDp);
+    }
+
+    /** The current scroll offset, for tests. */
+    float scrollOffset() {
+        return mScrollOffset;
     }
 
     private void drawList(@NonNull Canvas canvas, float top, float bottom, int alpha) {
+        if (mRows.isEmpty()) return;
         int save = canvas.save();
         canvas.clipRect(mFrame.left, top, mFrame.right, bottom);
         mActionRects.clear();
-        float viewportHeight = bottom - top;
-        updateScrollOffset(viewportHeight);
-        float y = top - mScrollOffset;
+        updateScrollOffset(mFrame.width());
+        ensureTiles();
+        float origin = listOrigin();
         for (int i = 0; i < mRows.size(); i++) {
-            float height = rowHeight(i);
-            if (y + height >= top && y <= bottom) drawRow(canvas, mRows.get(i), i, y, height, alpha);
-            y += height;
-        }
-        // Bottom fade so a clipped last row never cuts hard.
-        if (listContentHeight() > viewportHeight) {
-            mFill.setShader(new LinearGradient(0f, bottom - dp(BOTTOM_FADE_H), 0f, bottom,
-                Color.TRANSPARENT,
-                withBodyAlpha(ColorUtils.setAlphaComponent(mGlassBase, 230), alpha),
-                Shader.TileMode.CLAMP));
-            canvas.drawRect(mFrame.left, bottom - dp(BOTTOM_FADE_H), mFrame.right, bottom, mFill);
-            mFill.setShader(null);
+            float left = origin + dp(mTileLeftDp[i]);
+            float width = dp(mTileWidthDp[i]);
+            if (left + width < mFrame.left || left > mFrame.right) continue;
+            if (mTileEntry[i]) drawTile(canvas, mRows.get(i), i, left, alpha);
+            else drawLabel(canvas, mRows.get(i), i, left, alpha);
         }
         canvas.restoreToCount(save);
     }
 
-    /** Keeps the focused row inside the clipped viewport, with the spec's bottom slack. */
-    private void updateScrollOffset(float viewportHeight) {
-        float contentHeight = listContentHeight();
-        if (mUserScrolled) {
+    /**
+     * Starts the row at the best match, and scrolls only as far as the selected chip needs to
+     * show whole, with the next one peeking beside it.
+     */
+    private void updateScrollOffset(float viewportWidth) {
+        float content = scrollExtent();
+        float max = Math.max(0f, content - viewportWidth);
+        if (mUserScrolled || mFocusIndex < 0 || mFocusIndex >= mRows.size()) {
             // The finger owns the viewport; only re-clamp in case the content shrank under it.
-            mScrollOffset = Math.max(0f, Math.min(mScrollOffset, contentHeight - viewportHeight));
+            mScrollOffset = Math.max(0f, Math.min(mScrollOffset, max));
             return;
         }
-        if (contentHeight <= viewportHeight || mFocusIndex < 0) {
-            mScrollOffset = 0f;
-            return;
-        }
-        float focusTop = 0f;
-        for (int i = 0; i < mFocusIndex && i < mRows.size(); i++) focusTop += rowHeight(i);
-        float focusBottom = focusTop
-            + (mFocusIndex < mRows.size() ? rowHeight(mFocusIndex) : 0f) + dp(VIEWPORT_BOTTOM_SLACK);
-        float offset = mScrollOffset;
-        if (focusTop < offset) offset = focusTop;
-        if (focusBottom > offset + viewportHeight) offset = focusBottom - viewportHeight;
-        mScrollOffset = Math.max(0f, Math.min(offset, contentHeight - viewportHeight));
+        mScrollOffset = CommandPaletteTiles.scrollToShow(mScrollOffset, contentLeft(mFocusIndex),
+            dp(mTileWidthDp[mFocusIndex]), content, viewportWidth, dp(VIEWPORT_SLACK));
     }
 
-    private void drawRow(@NonNull Canvas canvas, @NonNull Row row, int index, float top,
-                         float height, int alpha) {
-        if (row.kind != KIND_ENTRY) {
-            drawRule(canvas, row.primary, top, alpha,
-                row.kind == KIND_NOTICE ? mOnSurfaceVariant : mPrimary);
-            return;
-        }
+    /**
+     * One result as a chip: its icon, then its name on a single line, ellipsized, with its quiet
+     * chord under it when it has one, over a faint wash and hairline; the selected chip wears the
+     * accent's tint and outline. A contact's call glyph sits at the chip's end. The words give
+     * way before the icon and the glyph do.
+     */
+    private void drawTile(@NonNull Canvas canvas, @NonNull Row row, int index, float left,
+                          int alpha) {
+        RectF tile = tileRect(index, left);
         boolean focused = index == mFocusIndex;
-        if (focused) {
-            mFill.setShader(null);
-            mFill.setColor(withBodyAlpha(ColorUtils.setAlphaComponent(mPrimary, 28), alpha));
-            canvas.drawRect(mFrame.left, top, mFrame.right, top + height, mFill);
-            mFill.setColor(withBodyAlpha(mPrimary, alpha));
-            canvas.drawRect(mFrame.left, top, mFrame.left + dp(FOCUS_BAR_W), top + height, mFill);
-        }
-        int titleColor = row.enabled ? mOnSurface : mMeta;
-        mMono.setTextSize(sp(SIZE_ROW));
-        mMono.setLetterSpacing(0f);
-        mMono.setColor(withBodyAlpha(titleColor, row.enabled ? alpha : alpha / 2));
-        float titleBaseline = top + dp(ROW_PAD_V) - mMono.getFontMetrics().ascent;
-        float textLeft = mFrame.left + dp(ROW_PAD_LEFT);
+        int rowAlpha = row.enabled ? alpha : alpha / 2;
+        // Concentric with the card the chips stand in.
+        float radius = CommandPaletteTiles.tileRadiusPx(mRadius, 0f, tile.height(), dp(1f));
+        mFill.setShader(null);
+        mFill.setColor(withBodyAlpha(focused ? mTileFocusFill : mTileFill, alpha));
+        canvas.drawRoundRect(tile, radius, radius, mFill);
+        mStroke.setColor(withBodyAlpha(focused ? mTileFocusBorder : mTileBorder, alpha));
+        float inset = mStroke.getStrokeWidth() / 2f;
+        float tileLeft = tile.left;
+        float right = tile.right;
+        float tileTop = tile.top;
+        float tileBottom = tile.bottom;
+        mRect.set(tileLeft + inset, tileTop + inset, right - inset, tileBottom - inset);
+        canvas.drawRoundRect(mRect, radius - inset, radius - inset, mStroke);
+
+        float pad = dp(CommandPaletteTiles.TILE_PAD_DP);
+        float textLeft = tileLeft + pad;
         if (row.icon != null) {
-            drawRowIcon(canvas, row.icon, textLeft, top, row.enabled ? alpha : alpha / 2);
-            textLeft += dp(ICON_SIZE) + dp(ICON_GAP);
+            float size = dp(CommandPaletteTiles.ICON_DP);
+            float iconTop = tileTop + (tileBottom - tileTop - size) / 2f;
+            Drawable icon = row.icon;
+            int previous = icon.getAlpha();
+            icon.setBounds(Math.round(textLeft), Math.round(iconTop),
+                Math.round(textLeft + size), Math.round(iconTop + size));
+            icon.setAlpha(rowAlpha);
+            icon.draw(canvas);
+            icon.setAlpha(previous);
+            textLeft += size + dp(CommandPaletteTiles.ICON_GAP_DP);
         }
-
-        mMono.setTextSize(sp(SIZE_SHORTCUT));
-        float shortcutWidth = row.shortcut.isEmpty() ? 0f
-            : mMono.measureText(row.shortcut) + dp(10f);
-        mMono.setTextSize(sp(SIZE_ROW));
-        // Right edge of the shortcut column: the row's own, or the chip's left side when the row
-        // has one, so a bound contact's chord sits beside its call button rather than under it.
-        float shortcutRight = mFrame.right - dp(ROW_PAD_RIGHT);
-        // The chip first: its width is what the shortcut and the title have to leave room for.
+        float textRight = right - pad;
         if (row.action != null) {
-            float chipWidth = dp(ACTION_CHIP_DP);
-            float chipRight = shortcutRight;
-            float chipTop = top + dp(ROW_PAD_V)
-                + (lineHeight(SIZE_ROW) - chipWidth) / 2f;
-            mActionRects.put(index, new RectF(
-                chipRight - chipWidth, chipTop, chipRight, chipTop + chipWidth));
-            shortcutRight -= chipWidth + dp(CAP_GAP);
+            RectF chip = actionChipRect(tile);
+            mActionRects.put(index, chip);
+            textRight = chip.left - dp(CommandPaletteTiles.ACTION_GAP_DP);
         }
-        float titleWidth = shortcutRight - shortcutWidth - textLeft;
-        canvas.drawText(ellipsize(mMono, row.primary, titleWidth), textLeft, titleBaseline, mMono);
-
-        if (!row.shortcut.isEmpty()) {
-            mMono.setTextSize(sp(SIZE_SHORTCUT));
-            mMono.setColor(withBodyAlpha(mOnSurfaceVariant, alpha));
-            canvas.drawText(row.shortcut, shortcutRight - mMono.measureText(row.shortcut),
-                titleBaseline, mMono);
+        float height = tileBottom - tileTop;
+        mSans.setTextSize(sp(SIZE_ROW));
+        float nameHeight = lineHeightOf(mSans);
+        mSans.setTextSize(sp(SIZE_META));
+        float detailHeight = row.detail.isEmpty() ? 0f : lineHeightOf(mSans);
+        // The name and the chord under it stand as one block in the chip's middle.
+        float blockTop = tileTop + (height - nameHeight - detailHeight) / 2f;
+        mSans.setTextSize(sp(SIZE_ROW));
+        mSans.setColor(withBodyAlpha(row.enabled ? mOnSurface : mMeta, rowAlpha));
+        canvas.drawText(ellipsize(mSans, row.primary, textRight - textLeft), textLeft,
+            baseline(blockTop, nameHeight, mSans), mSans);
+        if (!row.detail.isEmpty()) {
+            mSans.setTextSize(sp(SIZE_META));
+            mSans.setColor(withBodyAlpha(focused ? mOnSurfaceVariant : mMeta, rowAlpha));
+            canvas.drawText(ellipsize(mSans, row.detail, textRight - textLeft), textLeft,
+                baseline(blockTop + nameHeight, detailHeight, mSans), mSans);
         }
-        if (focused && row.description != null && !row.description.isEmpty()) {
-            mMono.setTextSize(sp(SIZE_DESCRIPTION));
-            mMono.setColor(withBodyAlpha(mMeta, alpha));
-            float descriptionBaseline = titleBaseline + lineHeightOf(mMono);
-            float width = mFrame.right - dp(ROW_PAD_RIGHT) - textLeft;
-            canvas.drawText(ellipsize(mMono, "↳ " + row.description, width),
-                textLeft, descriptionBaseline, mMono);
-        }
-        if (row.action != null) {
+        if (row.action != null)
             drawActionChip(canvas, row.action, mActionRects.get(index), alpha);
-        }
+    }
+
+    /** The call chip's round at the end of {@code tile}, centred on its height. */
+    @NonNull
+    private RectF actionChipRect(@NonNull RectF tile) {
+        float chip = dp(CommandPaletteTiles.ACTION_DP);
+        float right = tile.right - dp(CommandPaletteTiles.TILE_PAD_DP);
+        float top = tile.top + (tile.height() - chip) / 2f;
+        return new RectF(right - chip, top, right, top + chip);
+    }
+
+    /**
+     * A label in the row: a category's name in the primary, small and spaced, heading the chips
+     * after it; a notice in the quieter ink. No wash: it reads as words, not as a target.
+     */
+    private void drawLabel(@NonNull Canvas canvas, @NonNull Row row, int index, float left,
+                           int alpha) {
+        RectF band = tileRect(index, left);
+        TextPaint paint = labelPaint(row);
+        paint.setColor(withBodyAlpha(row.kind == KIND_NOTICE ? mOnSurfaceVariant : mPrimary,
+            alpha));
+        float pad = dp(CommandPaletteTiles.TILE_PAD_DP);
+        canvas.drawText(ellipsize(paint, row.primary, band.width() - 2f * pad), band.left + pad,
+            baseline(band.top, band.height(), paint), paint);
+        paint.setLetterSpacing(0f);
     }
 
     /**
@@ -1014,10 +1343,14 @@ public final class CommandPaletteView extends View {
         mFill.setShader(null);
         mFill.setColor(withBodyAlpha(mChipFill, alpha));
         canvas.drawRoundRect(chip, radius, radius, mFill);
-        mFill.setShader(new LinearGradient(0f, chip.top, 0f, chip.bottom,
+        // Every chip shares one gradient, its height's: drawn on the canvas moved to the chip's top.
+        mFill.setShader(mChipLight.vertical(0f, chip.height(),
             ColorUtils.setAlphaComponent(GlassTokens.HIGHLIGHT, 26),
-            ColorUtils.setAlphaComponent(GlassTokens.SHADE, 56), Shader.TileMode.CLAMP));
-        canvas.drawRoundRect(chip, radius, radius, mFill);
+            ColorUtils.setAlphaComponent(GlassTokens.SHADE, 56)));
+        int moved = canvas.save();
+        canvas.translate(0f, chip.top);
+        canvas.drawRoundRect(chip.left, 0f, chip.right, chip.height(), radius, radius, mFill);
+        canvas.restoreToCount(moved);
         mFill.setShader(null);
         mStroke.setColor(withBodyAlpha(
             ColorUtils.setAlphaComponent(GlassTokens.HIGHLIGHT, 88), alpha));
@@ -1040,46 +1373,6 @@ public final class CommandPaletteView extends View {
         icon.setAlpha(previous);
     }
 
-    /**
-     * Draws row artwork centred on the title line. The alpha is set on the drawable and put back
-     * immediately: these are the launcher's own cached icon instances, shared with the app grid,
-     * and {@code mutate()} per frame would copy artwork on every scroll frame.
-     */
-    private void drawRowIcon(@NonNull Canvas canvas, @NonNull Drawable icon, float left, float top,
-                            int alpha) {
-        float size = dp(ICON_SIZE);
-        float iconTop = top + dp(ROW_PAD_V) + (lineHeight(SIZE_ROW) - size) / 2f;
-        icon.setBounds(Math.round(left), Math.round(iconTop),
-            Math.round(left + size), Math.round(iconTop + size));
-        int previous = icon.getAlpha();
-        icon.setAlpha(alpha);
-        icon.draw(canvas);
-        icon.setAlpha(previous);
-    }
-
-    /** {@code ── LABEL} followed by a hairline filling the remaining width. */
-    private void drawRule(@NonNull Canvas canvas, @NonNull String label, float top, int alpha,
-                          @ColorInt int color) {
-        mMono.setTextSize(sp(SIZE_CATEGORY));
-        mMono.setLetterSpacing(0.1f);
-        mMono.setColor(withBodyAlpha(color, alpha));
-        float baseline = top + dp(8f) - mMono.getFontMetrics().ascent;
-        String text = "── " + label;
-        float left = mFrame.left + dp(CATEGORY_PAD_LEFT);
-        float available = mFrame.right - dp(ROW_PAD_RIGHT) - left;
-        String drawn = ellipsize(mMono, text, available);
-        canvas.drawText(drawn, left, baseline, mMono);
-        float ruleStart = left + mMono.measureText(drawn) + dp(6f);
-        mMono.setLetterSpacing(0f);
-        float ruleEnd = mFrame.right - dp(ROW_PAD_RIGHT);
-        if (ruleEnd > ruleStart) {
-            mFill.setShader(null);
-            mFill.setColor(withBodyAlpha(ColorUtils.setAlphaComponent(mPrimary, 56), alpha));
-            float ruleY = baseline + mMono.getFontMetrics().descent * 0.4f;
-            canvas.drawRect(ruleStart, ruleY, ruleEnd, ruleY + mDensity, mFill);
-        }
-    }
-
     private void drawArgumentRow(@NonNull Canvas canvas, float top, int alpha) {
         mFill.setShader(null);
         mFill.setColor(withBodyAlpha(ColorUtils.setAlphaComponent(mPrimary, 26), alpha));
@@ -1100,200 +1393,14 @@ public final class CommandPaletteView extends View {
             valueWidth), valueStart, argBaseline, mMono);
         if (!empty) {
             drawCaret(canvas, valueStart
-                + Math.min(measureToCursor(mMono, mArgumentValue), valueWidth), argBaseline, alpha);
+                + Math.min(measureToCursor(mMono, mArgumentValue), valueWidth), argBaseline, mMono,
+                alpha);
         }
         mMono.setColor(withBodyAlpha(mPrimary, alpha));
         canvas.drawText("⏎", mFrame.right - dp(ROW_PAD_RIGHT) - mMono.measureText("⏎"),
             argBaseline, mMono);
     }
 
-    private void drawStrip(@NonNull Canvas canvas) {
-        layoutKeycaps();
-        if (mCapCount == 0) return;
-        int alpha = Math.round(255f * mStripAlpha);
-        int save = canvas.save();
-        canvas.translate(0f, mStripOffset);
-        for (int i = 0; i < mCapCount; i++) {
-            RectF cap = mCapRects.get(i);
-            Keycap keycap = mKeycaps.get(i);
-            // An action is a key; an app or a contact is a pill whose end is concentric with its
-            // mark.
-            float radius = keycap.hasMark() ? cap.height() / 2f : dp(CAP_RADIUS);
-            mFill.setShader(null);
-            mFill.setColor(withBodyAlpha(mChipFill, alpha));
-            canvas.drawRoundRect(cap, radius, radius, mFill);
-            mFill.setShader(new LinearGradient(0f, cap.top, 0f, cap.bottom,
-                ColorUtils.setAlphaComponent(GlassTokens.HIGHLIGHT, 26),
-                ColorUtils.setAlphaComponent(GlassTokens.SHADE, 56), Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(cap, radius, radius, mFill);
-            mFill.setShader(null);
-            mStroke.setColor(withBodyAlpha(ColorUtils.setAlphaComponent(GlassTokens.HIGHLIGHT, 88), alpha));
-            float inset = mStroke.getStrokeWidth() / 2f;
-            mRect.set(cap.left + inset, cap.top + inset, cap.right - inset, cap.bottom - inset);
-            canvas.drawRoundRect(mRect, radius, radius, mStroke);
-
-            float baseline = cap.top + mCapBaseline;
-            float leadLeft = cap.left + mCapLeft[i];
-            float labelStart;
-            if (keycap.hasMark()) {
-                drawCapMark(canvas, keycap, leadLeft, cap.centerY(), alpha);
-                labelStart = leadLeft + dp(MARK_SIZE) + mCapLeadGap[i];
-            } else {
-                mMono.setTextSize(sp(SIZE_CAP_GLYPH));
-                mMono.setLetterSpacing(0f);
-                mMono.setColor(withBodyAlpha(mPrimary, alpha));
-                canvas.drawText(keycap.glyph, leadLeft, baseline, mMono);
-                labelStart = leadLeft + keycap.mGlyphWidth + mCapLeadGap[i];
-            }
-            mMono.setTextSize(sp(SIZE_CAP_LABEL));
-            mMono.setLetterSpacing(0f);
-            mMono.setColor(withBodyAlpha(mCapLabel, alpha));
-            // Ellipsized to the room layoutKeycaps gave this cap, so a long app name shortens
-            // inside its own border instead of running into the next cap.
-            canvas.drawText(fittedLabel(keycap, mCapLabelRoom[i]), labelStart, baseline, mMono);
-        }
-        canvas.restoreToCount(save);
-    }
-
-    /**
-     * A pill's leading mark: the app's icon or the contact's photo, untinted, inside a 1 px round
-     * that keeps a white or black image from melting into the chip; or, for a contact without a
-     * photo (or an app without artwork), a primary disc holding the initial.
-     */
-    private void drawCapMark(@NonNull Canvas canvas, @NonNull Keycap keycap, float left,
-                             float centerY, int alpha) {
-        float size = dp(MARK_SIZE);
-        float centerX = left + size / 2f;
-        Drawable icon = keycap.icon;
-        if (icon != null) {
-            float top = centerY - size / 2f;
-            icon.setBounds(Math.round(left), Math.round(top),
-                Math.round(left + size), Math.round(top + size));
-            // Alpha set and put back, as drawRowIcon does: the instance is the launcher's own,
-            // shared with the app grid.
-            int previous = icon.getAlpha();
-            icon.setAlpha(alpha);
-            icon.draw(canvas);
-            icon.setAlpha(previous);
-            mMarkOutline.setColor(withBodyAlpha(mMarkOutlineColor, alpha));
-            canvas.drawCircle(centerX, centerY, size / 2f - 0.5f, mMarkOutline);
-            return;
-        }
-        mFill.setShader(null);
-        mFill.setColor(withBodyAlpha(ColorUtils.setAlphaComponent(mPrimary, MONOGRAM_FILL_ALPHA),
-            alpha));
-        canvas.drawCircle(centerX, centerY, size / 2f, mFill);
-        // Its size was set with the measuring, in measureKeycaps.
-        mMonogram.setColor(withBodyAlpha(mPrimary, alpha));
-        canvas.drawText(keycap.initial, centerX - keycap.mInitialDx,
-            centerY - keycap.mInitialDy, mMonogram);
-    }
-
-    /** The cap's label ellipsized to {@code room}, kept until the room changes. */
-    @NonNull
-    private String fittedLabel(@NonNull Keycap keycap, float room) {
-        if (keycap.mFitted != null && keycap.mFitWidth == room) return keycap.mFitted;
-        // Half a pixel of slack: the room for a label that fits is its own measured width, and
-        // float noise must not cost it its last letter.
-        keycap.mFitted = keycap.mLabelWidth <= room + 0.5f ? keycap.label
-            : ellipsize(mMono, keycap.label, room);
-        keycap.mFitWidth = room;
-        return keycap.mFitted;
-    }
-
-    /**
-     * Lays the caps out in a row centered under the palette's bottom border. When their labels
-     * do not all fit, the room is shared fairly: short labels keep their whole width and the long
-     * ones split what is left, so one long app name ellipsizes rather than squeezing every cap.
-     * Only when the caps' own furniture overflows does the row scale down, and then only its
-     * padding, insets and gaps: a glyph or mark keeps its size.
-     */
-    private void layoutKeycaps() {
-        int count = mFrame.isEmpty() ? 0 : mKeycaps.size();
-        mCapCount = count;
-        if (count == 0) return;
-        if (mCapLeft.length < count) {
-            mCapLeft = new float[count];
-            mCapLeadGap = new float[count];
-            mCapLabelRoom = new float[count];
-            mCapSorted = new float[count];
-        }
-        while (mCapRects.size() < count) mCapRects.add(new RectF());
-        float available = mFrame.width() - dp(STRIP_LEFT_EXTRA);
-        float markInset = (mCapHeight - dp(MARK_SIZE)) / 2f;
-        float gaps = dp(CAP_GAP) * (count - 1);
-        // Scalable furniture (insets, gaps, padding) and fixed leads (glyph or mark), in total.
-        float furniture = gaps;
-        float leads = 0f;
-        float labels = 0f;
-        for (int i = 0; i < count; i++) {
-            Keycap keycap = mKeycaps.get(i);
-            mCapLeft[i] = keycap.hasMark() ? markInset : dp(CAP_PAD_H);
-            mCapLeadGap[i] = keycap.hasMark() ? dp(MARK_GAP) : dp(CAP_LEAD_GAP);
-            furniture += mCapLeft[i] + mCapLeadGap[i] + dp(CAP_PAD_H);
-            leads += keycap.hasMark() ? dp(MARK_SIZE) : keycap.mGlyphWidth;
-            mCapSorted[i] = keycap.mLabelWidth;
-            labels += keycap.mLabelWidth;
-        }
-        float labelBudget = available - furniture - leads;
-        float level = Float.MAX_VALUE;
-        float scale = 1f;
-        if (labels > labelBudget) {
-            if (labelBudget > 0f) {
-                level = fairShare(mCapSorted, count, labelBudget);
-            } else {
-                level = 0f;
-                scale = Math.max(0f, (available - leads) / furniture);
-            }
-        }
-        float total = gaps * scale;
-        for (int i = 0; i < count; i++) {
-            Keycap keycap = mKeycaps.get(i);
-            mCapLeft[i] *= scale;
-            mCapLeadGap[i] *= scale;
-            mCapLabelRoom[i] = Math.min(keycap.mLabelWidth, level);
-            total += mCapLeft[i] + (keycap.hasMark() ? dp(MARK_SIZE) : keycap.mGlyphWidth)
-                + mCapLeadGap[i] + mCapLabelRoom[i] + dp(CAP_PAD_H) * scale;
-        }
-        float top = mFrame.bottom + dp(STRIP_GAP);
-        float x = mFrame.left + (mFrame.width() - total) / 2f;
-        for (int i = 0; i < count; i++) {
-            Keycap keycap = mKeycaps.get(i);
-            float width = mCapLeft[i] + (keycap.hasMark() ? dp(MARK_SIZE) : keycap.mGlyphWidth)
-                + mCapLeadGap[i] + mCapLabelRoom[i] + dp(CAP_PAD_H) * scale;
-            mCapRects.get(i).set(x, top, x + width, top + mCapHeight);
-            x += width + dp(CAP_GAP) * scale;
-        }
-    }
-
-    /**
-     * The widest a label may be so that {@code count} labels fill exactly {@code budget}: labels
-     * narrower than their share keep their width, and what they leave is split among the rest.
-     * Sorts the first {@code count} of {@code widths} in place.
-     */
-    static float fairShare(@NonNull float[] widths, int count, float budget) {
-        java.util.Arrays.sort(widths, 0, count);
-        float remaining = budget;
-        for (int i = 0; i < count; i++) {
-            float share = remaining / (count - i);
-            if (widths[i] > share) return share;
-            remaining -= widths[i];
-        }
-        return Float.MAX_VALUE;
-    }
-
-    /** For tests: cap {@code index} as laid out against the current frame, or null. */
-    @Nullable
-    RectF keycapRect(int index) {
-        layoutKeycaps();
-        return index < mCapCount ? new RectF(mCapRects.get(index)) : null;
-    }
-
-    /** For tests: the room the label of cap {@code index} was given. */
-    float keycapLabelRoom(int index) {
-        layoutKeycaps();
-        return index < mCapCount ? mCapLabelRoom[index] : 0f;
-    }
 
     private void drawHairline(@NonNull Canvas canvas, float y, @ColorInt int color, int alpha) {
         mFill.setShader(null);
@@ -1311,9 +1418,10 @@ public final class CommandPaletteView extends View {
                 if (!isModalAt(event.getX(), event.getY())) return false;
                 abortFling();
                 mDragging = false;
+                mMovedOnRow = false;
                 mDownX = event.getX();
                 mDownY = event.getY();
-                mLastTouchY = mDownY;
+                mLastTouchX = mDownX;
                 if (mVelocity != null) mVelocity.clear();
                 else mVelocity = VelocityTracker.obtain();
                 mVelocity.addMovement(event);
@@ -1322,14 +1430,20 @@ public final class CommandPaletteView extends View {
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 if (mVelocity != null) mVelocity.addMovement(event);
+                float x = event.getX();
                 float y = event.getY();
-                if (Math.abs(y - mDownY) > mTouchSlop) cancelPendingLongPress();
-                if (!mDragging && Math.abs(y - mDownY) > mTouchSlop
+                if (Math.hypot(x - mDownX, y - mDownY) > mTouchSlop) {
+                    cancelPendingLongPress();
+                    if (inList(mDownX, mDownY)) mMovedOnRow = true;
+                }
+                // The row runs sideways, so only a sideways drag scrolls it.
+                if (!mDragging && Math.abs(x - mDownX) > mTouchSlop
+                    && Math.abs(x - mDownX) > Math.abs(y - mDownY)
                     && maxScroll() > 0f && inList(mDownX, mDownY))
                     mDragging = true;
                 if (mDragging) {
-                    scrollByPx(mLastTouchY - y);
-                    mLastTouchY = y;
+                    scrollByPx(mLastTouchX - x);
+                    mLastTouchX = x;
                 }
                 return true;
             }
@@ -1340,8 +1454,10 @@ public final class CommandPaletteView extends View {
                     return true;
                 }
                 releaseVelocity();
-                // The long press already acted; releasing must not also launch the row.
-                if (!mLongPressFired) handleTap(event.getX(), event.getY());
+                // The long press already acted, and a drag that did not scroll was no tap: neither
+                // release launches the chip under it.
+                if (!mLongPressFired && !mMovedOnRow) handleTap(event.getX(), event.getY());
+                mMovedOnRow = false;
                 mLongPressFired = false;
                 return true;
             case MotionEvent.ACTION_CANCEL:
@@ -1362,8 +1478,17 @@ public final class CommandPaletteView extends View {
      */
     private void scheduleLongPress(float x, float y) {
         cancelPendingLongPress();
+        if (inGlance(x, y)) {
+            mLongPress = () -> {
+                mLongPress = null;
+                mLongPressFired = true;
+                if (mCallbacks != null) mCallbacks.onGlanceLongPressed();
+            };
+            postDelayed(mLongPress, ViewConfiguration.getLongPressTimeout());
+            return;
+        }
         if (!inList(x, y)) return;
-        final int index = rowIndexAt(y);
+        final int index = rowIndexAt(x, y);
         if (index < 0 || !mRows.get(index).isSelectable()) return;
         mLongPress = () -> {
             mLongPress = null;
@@ -1380,22 +1505,39 @@ public final class CommandPaletteView extends View {
 
     /** Whether the palette owns this point, or it belongs to whatever is underneath. */
     private boolean isModalAt(float x, float y) {
-        if (mFrame.contains(x, y)) return true;
-        for (int i = 0; i < mCapCount; i++) {
-            RectF cap = mCapRects.get(i);
-            if (x >= cap.left && x <= cap.right
-                && y >= cap.top + mStripOffset && y <= cap.bottom + mStripOffset) return true;
-        }
-        // No bounds set yet: behave as a full-screen scrim rather than leaking every tap.
-        return mModalBounds.isEmpty() || mModalBounds.contains(x, y);
+        float[] passThrough = mPassThrough != null ? mPassThrough.passThroughRects() : null;
+        return CommandPaletteTouchPolicy.classify(x, y, isOnCard(x, y),
+            mModalBounds.isEmpty() ? null : mModalQuad, passThrough)
+            != CommandPaletteTouchPolicy.Target.PASS_THROUGH;
+    }
+
+    /** Whether this point is on the glass. */
+    private boolean isOnCard(float x, float y) {
+        return mFrame.contains(x, y);
     }
 
     private boolean inList(float x, float y) {
         return mFrame.contains(x, y) && y >= listTop() && y <= listBottom();
     }
 
+    private boolean inGlance(float x, float y) {
+        return mGlance != null && mFrame.contains(x, y) && y < listTop();
+    }
+
     private void handleTap(float x, float y) {
         if (mCallbacks == null) return;
+        if (inGlance(x, y)) {
+            // The item's own rect, widened to the band's height by how it is drawn; the offer's
+            // chip takes the same reach, since a chip alone is small for a thumb.
+            boolean onEnd = !mGlanceEndRect.isEmpty() && x >= mGlanceEndRect.left - dp(GLANCE_GAP);
+            if (mGlanceOffer) {
+                if (onEnd) mCallbacks.onGlanceHideTapped();
+                else mCallbacks.onGlanceTapped(false);
+            } else {
+                mCallbacks.onGlanceTapped(onEnd);
+            }
+            return;
+        }
         // A chip owns its own tap before the row it sits on: the call
         // button opens the dialer, the row opens the contact.
         int chipRow = actionRowAt(x, y);
@@ -1403,26 +1545,18 @@ public final class CommandPaletteView extends View {
             mCallbacks.onRowActionTapped(chipRow);
             return;
         }
-        for (int i = 0; i < mCapCount; i++) {
-            RectF cap = mCapRects.get(i);
-            if (x >= cap.left && x <= cap.right
-                && y >= cap.top + mStripOffset && y <= cap.bottom + mStripOffset) {
-                mCallbacks.onKeycapTapped(i);
-                return;
-            }
-        }
         if (!mFrame.contains(x, y)) {
             mCallbacks.onOutsideTapped();
             return;
         }
-        int index = rowIndexAt(y);
+        int index = rowIndexAt(x, y);
         if (index >= 0 && mRows.get(index).isSelectable()) mCallbacks.onRowTapped(index);
     }
 
     /**
      * The row whose call chip a tap lands on, or -1. The slop reaches past
-     * the drawn round, further than the gap to the next row's chip, so the
-     * nearest chip wins; it stays inside the frame and the list viewport,
+     * the drawn round, further than the gap to the next chip's, so the
+     * nearest one wins; it stays inside the frame and the list viewport,
      * where the chips are drawn.
      */
     private int actionRowAt(float x, float y) {
@@ -1434,7 +1568,7 @@ public final class CommandPaletteView extends View {
             RectF chip = mActionRects.valueAt(i);
             if (x < chip.left - slop || x > chip.right + slop
                 || y < chip.top - slop || y > chip.bottom + slop) continue;
-            float distance = Math.abs(y - chip.centerY());
+            float distance = Math.abs(x - chip.centerX());
             if (distance < nearestDistance) {
                 nearestDistance = distance;
                 nearest = mActionRects.keyAt(i);
@@ -1443,14 +1577,14 @@ public final class CommandPaletteView extends View {
         return nearest;
     }
 
-    /** Row under {@code y} in the scrolled list, or -1 when the point is outside it. */
-    private int rowIndexAt(float y) {
-        if (y < listTop() || y > listBottom()) return -1;
-        float rowY = listTop() - mScrollOffset;
+    /** Row under the point in the scrolled row, or -1 when it is outside the row or between chips. */
+    private int rowIndexAt(float x, float y) {
+        if (y < listTop() || y > listBottom() || !mFrame.contains(x, y)) return -1;
+        ensureTiles();
+        float origin = listOrigin();
         for (int i = 0; i < mRows.size(); i++) {
-            float height = rowHeight(i);
-            if (y >= rowY && y < rowY + height) return i;
-            rowY += height;
+            RectF tile = tileRect(i, origin + dp(mTileLeftDp[i]));
+            if (x >= tile.left && x <= tile.right && y >= tile.top && y <= tile.bottom) return i;
         }
         return -1;
     }
@@ -1468,14 +1602,14 @@ public final class CommandPaletteView extends View {
 
     private void startFling() {
         mDragging = false;
-        float velocityY = 0f;
+        float velocityX = 0f;
         if (mVelocity != null) {
             mVelocity.computeCurrentVelocity(1000);
-            velocityY = mVelocity.getYVelocity();
+            velocityX = mVelocity.getXVelocity();
         }
         releaseVelocity();
-        // A flick up (negative y velocity) walks the list forward, so the offset grows.
-        mFlingVelocity = -velocityY;
+        // A flick to the left (negative x velocity) walks the row forward, so the offset grows.
+        mFlingVelocity = -velocityX;
         if (Math.abs(mFlingVelocity) < dp(FLING_MIN_START_DP)) {
             mFlingVelocity = 0f;
             return;
@@ -1529,13 +1663,16 @@ public final class CommandPaletteView extends View {
 
     /**
      * The caret at {@code caretX} on a text row: a 2dp bar the height of the line, in the accent
-     * the palette states focus with, drawn only in the on half of a blink.
+     * the palette states focus with, drawn only in the on half of a blink. {@code line} is the
+     * paint that row's text is drawn with, so the bar takes that text's height rather than
+     * whatever size a shared paint last held (a section header's, a quarter of the query's).
      */
-    private void drawCaret(@NonNull Canvas canvas, float caretX, float baseline, int alpha) {
+    private void drawCaret(@NonNull Canvas canvas, float caretX, float baseline,
+                           @NonNull Paint line, int alpha) {
         if (!mCaretOn) return;
         mFill.setShader(null);
         mFill.setColor(withBodyAlpha(mPrimary, alpha));
-        canvas.drawRect(caretX + dp(1f), baseline - lineHeightOf(mMono) * 0.78f,
+        canvas.drawRect(caretX + dp(1f), baseline - lineHeightOf(line) * 0.78f,
             caretX + dp(1f) + dp(CARET_W), baseline + dp(2f), mFill);
     }
 
@@ -1564,17 +1701,26 @@ public final class CommandPaletteView extends View {
     }
 
     @NonNull
-    private static String ellipsize(@NonNull TextPaint paint, @NonNull String text, float width) {
+    private String ellipsize(@NonNull TextPaint paint, @NonNull String text, float width) {
         if (width <= 0f) return "";
-        return TextUtils.ellipsize(text, paint, width, TextUtils.TruncateAt.END).toString();
+        return mCuts.cut(paint, text, width, TextUtils.TruncateAt.END);
     }
 
     /** Keeps the tail of a typed value visible once it outgrows its field. */
     @NonNull
-    private static String ellipsizeStart(@NonNull TextPaint paint, @NonNull String text,
-                                         float width) {
+    private String ellipsizeStart(@NonNull TextPaint paint, @NonNull String text, float width) {
         if (width <= 0f) return "";
-        return TextUtils.ellipsize(text, paint, width, TextUtils.TruncateAt.START).toString();
+        return mCuts.cut(paint, text, width, TextUtils.TruncateAt.START);
+    }
+
+    /** Every row's words as {@link TextUtils#ellipsize} cut them, kept: the caret's blink cuts none again. */
+    @NonNull private final com.termux.app.controlbar.FittedWords.Ellipsized mCuts =
+        new com.termux.app.controlbar.FittedWords.Ellipsized(48);
+
+    /** How many cuts the palette has made: a redraw that moved and changed nothing makes none. */
+    @androidx.annotation.VisibleForTesting
+    int cutsMadeForTest() {
+        return mCuts.made();
     }
 
     private static int withBodyAlpha(@ColorInt int color, int alpha) {
@@ -1593,5 +1739,221 @@ public final class CommandPaletteView extends View {
 
     private static float clamp01(float value) {
         return value < 0f ? 0f : (value > 1f ? 1f : value);
+    }
+
+    // ------------------------------------------------------------------ accessibility
+
+    private static final int A11Y_FIELD = 0;
+    private static final int A11Y_ARGUMENT = 1;
+    private static final int A11Y_GLANCE = 2;
+    private static final int A11Y_ROW_BASE = 1000;
+    private static final int A11Y_CHIP_BASE = 1_000_000;
+
+    /** Whether the palette is up and so has anything for a screen reader. */
+    private boolean a11yOpen() {
+        return mCallbacks != null && mProgress > 0.01f && !mFrame.isEmpty();
+    }
+
+    /** Left of row {@code index} in view coordinates, scrolled. */
+    private float rowLeft(int index) {
+        return listOrigin() + contentLeft(index);
+    }
+
+    /** Whether row {@code index} draws a call chip. */
+    private boolean hasChip(int index) {
+        return mRows.get(index).action != null && true;
+    }
+
+    /** Row {@code index}'s call chip as drawn, for hit-testing and the screen reader. */
+    @NonNull
+    private RectF a11yChipRect(int index) {
+        return actionChipRect(tileRect(index, rowLeft(index)));
+    }
+
+    private static void roundOut(@NonNull RectF in, @NonNull Rect out) {
+        out.set((int) Math.floor(in.left), (int) Math.floor(in.top),
+            (int) Math.ceil(in.right), (int) Math.ceil(in.bottom));
+        if (out.width() < 1) out.right = out.left + 1;
+        if (out.height() < 1) out.bottom = out.top + 1;
+    }
+
+    /** One node per control and result: the search field, each row and call chip. */
+    private final class PaletteAccessibility extends ExploreByTouchHelper {
+        private final RectF mTemp = new RectF();
+
+        PaletteAccessibility(@NonNull View host) {
+            super(host);
+        }
+
+        @Override
+        protected int getVirtualViewAt(float x, float y) {
+            if (!a11yOpen()) return HOST_ID;
+            if (!mFrame.contains(x, y)) return HOST_ID;
+            if (inGlance(x, y)) return A11Y_GLANCE;
+            if (mArgumentMode && y >= argumentTop()) return A11Y_ARGUMENT;
+            if (y >= filterTop()) return A11Y_FIELD;
+            int row = rowIndexAt(x, y);
+            if (row < 0) return HOST_ID;
+            if (hasChip(row)) {
+                RectF chip = a11yChipRect(row);
+                if (chip.contains(x, y)) return A11Y_CHIP_BASE + row;
+            }
+            return A11Y_ROW_BASE + row;
+        }
+
+        @Override
+        protected void getVisibleVirtualViews(List<Integer> ids) {
+            if (!a11yOpen()) return;
+            ids.add(A11Y_FIELD);
+            if (mGlance != null) ids.add(A11Y_GLANCE);
+            if (mArgumentMode) ids.add(A11Y_ARGUMENT);
+            for (int i = 0; i < mRows.size(); i++) {
+                ids.add(A11Y_ROW_BASE + i);
+                if (hasChip(i)) ids.add(A11Y_CHIP_BASE + i);
+            }
+        }
+
+        @Override
+        protected void onPopulateNodeForVirtualView(int id,
+                                                    @NonNull AccessibilityNodeInfoCompat node) {
+            Rect bounds = new Rect();
+            if (id == A11Y_GLANCE) {
+                GlanceReading.Line line = mGlance;
+                mTemp.set(glanceBand());
+                roundOut(mTemp, bounds);
+                node.setClassName("android.widget.Button");
+                node.setContentDescription(mGlanceOffer || line == null ? mGlanceHideLabel
+                    : line.spoken);
+                node.setFocusable(true);
+                node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+                if (!mGlanceOffer) node.addAction(AccessibilityNodeInfoCompat.ACTION_LONG_CLICK);
+            } else if (id == A11Y_FIELD) {
+                mTemp.set(filterBand());
+                roundOut(mTemp, bounds);
+                node.setClassName("android.widget.EditText");
+                node.setEditable(false);
+                node.setText(mQuery);
+                node.setHintText(mQueryPlaceholder);
+                node.setContentDescription(getContext().getString(R.string.palette_a11y_search));
+                node.setFocusable(true);
+            } else if (id == A11Y_ARGUMENT) {
+                mTemp.set(mFrame.left, argumentTop(), mFrame.right, mFrame.bottom);
+                roundOut(mTemp, bounds);
+                node.setClassName("android.widget.EditText");
+                node.setEditable(false);
+                node.setText(mArgumentValue);
+                node.setHintText(mArgumentPlaceholder);
+                node.setContentDescription(getContext().getString(R.string.palette_a11y_argument));
+                node.setFocusable(true);
+            } else if (id >= A11Y_CHIP_BASE) {
+                int row = id - A11Y_CHIP_BASE;
+                RectF chip = a11yChipRect(row);
+                roundOut(chip, bounds);
+                node.setClassName("android.widget.Button");
+                node.setText(getContext().getString(R.string.palette_a11y_call));
+                node.setContentDescription(getContext().getString(R.string.palette_a11y_call)
+                    + ", " + mRows.get(row).primary);
+                node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+                node.setClickable(true);
+            } else if (id >= A11Y_ROW_BASE) {
+                int index = id - A11Y_ROW_BASE;
+                Row row = mRows.get(index);
+                RectF own = new RectF(tileRect(index, rowLeft(index)));
+                mTemp.set(own);
+                RectF viewport = new RectF(mFrame.left, listTop(), mFrame.right, listBottom());
+                // A chip scrolled out of the row keeps its own bounds; the helper marks it hidden.
+                if (!mTemp.intersect(viewport)) mTemp.set(own);
+                roundOut(mTemp, bounds);
+                node.setText(row.primary);
+                if (row.isSelectable()) {
+                    node.setClassName("android.widget.Button");
+                    node.setEnabled(row.enabled);
+                    node.setSelected(index == mFocusIndex);
+                    node.setClickable(true);
+                    node.setLongClickable(true);
+                    node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+                    node.addAction(AccessibilityNodeInfoCompat.ACTION_LONG_CLICK);
+                    StringBuilder spoken = new StringBuilder(row.primary);
+                    if (row.description != null && !row.description.isEmpty())
+                        spoken.append(", ").append(row.description);
+                    if (!row.shortcut.isEmpty()) spoken.append(", ").append(row.shortcut);
+                    node.setContentDescription(spoken);
+                } else {
+                    node.setClassName("android.widget.TextView");
+                    if (row.kind == KIND_CATEGORY) node.setHeading(true);
+                }
+            }
+            node.setBoundsInParent(bounds);
+        }
+
+        @Override
+        protected boolean onPerformActionForVirtualView(int id, int action,
+                                                        @Nullable Bundle args) {
+            if (mCallbacks == null) return false;
+            if (id == A11Y_GLANCE) {
+                GlanceReading.Line line = mGlance;
+                if (line == null) return false;
+                if (action == AccessibilityNodeInfoCompat.ACTION_CLICK) {
+                    if (mGlanceOffer) mCallbacks.onGlanceHideTapped();
+                    else mCallbacks.onGlanceTapped(line.hasItem());
+                    return true;
+                }
+                if (action == AccessibilityNodeInfoCompat.ACTION_LONG_CLICK && !mGlanceOffer) {
+                    mCallbacks.onGlanceLongPressed();
+                    return true;
+                }
+                return false;
+            }
+            if (id >= A11Y_CHIP_BASE) {
+                if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false;
+                mCallbacks.onRowActionTapped(id - A11Y_CHIP_BASE);
+                return true;
+            }
+            if (id >= A11Y_ROW_BASE) {
+                int index = id - A11Y_ROW_BASE;
+                if (index >= mRows.size() || !mRows.get(index).isSelectable()) return false;
+                if (action == AccessibilityNodeInfoCompat.ACTION_CLICK) {
+                    mCallbacks.onRowTapped(index);
+                    return true;
+                }
+                if (action == AccessibilityNodeInfoCompat.ACTION_LONG_CLICK) {
+                    mCallbacks.onRowLongPressed(index);
+                    return true;
+                }
+                return false;
+            }
+            return false;
+        }
+
+        @Override
+        public void onInitializeAccessibilityNodeInfo(@NonNull View host,
+                                                      @NonNull AccessibilityNodeInfoCompat info) {
+            super.onInitializeAccessibilityNodeInfo(host, info);
+            info.setPaneTitle(getContext().getString(R.string.palette_a11y_pane));
+            if (a11yOpen() && maxScroll() > 0f) {
+                info.setScrollable(true);
+                if (mScrollOffset > 0f) info.addAction(
+                    AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_BACKWARD);
+                if (mScrollOffset < maxScroll()) info.addAction(
+                    AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_FORWARD);
+            }
+        }
+
+        @Override
+        public boolean performAccessibilityAction(@NonNull View host, int action,
+                                                  @Nullable Bundle args) {
+            if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD
+                || action == AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD) {
+                float page = Math.max(dp(CommandPaletteTiles.TILE_MIN_DP), mFrame.width());
+                boolean moved = scrollByPx(
+                    action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD ? page : -page);
+                if (moved) {
+                    invalidate();
+                    invalidateRoot();
+                }
+                return moved;
+            }
+            return super.performAccessibilityAction(host, action, args);
+        }
     }
 }

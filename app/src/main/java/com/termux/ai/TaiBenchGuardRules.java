@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The battery and thermal safety rules of {@code project-docs/active/benchmark/SPEC.md}'s Safety table,
+ * The battery and thermal safety rules of {@code project-docs/reference/voice-ai/benchmark/SPEC.md}'s Safety table,
  * as pure functions of a {@link Snapshot}: no Android type, no clock, no I/O, so the table of
  * cases in {@code TaiBenchGuardRulesTest} exercises the rules directly. {@link
  * TaiBenchConditionsGuard} is the only caller; it holds the state (the baseline snapshot, the
@@ -107,7 +107,7 @@ public final class TaiBenchGuardRules {
         return null;
     }
 
-    /** Warnings for the start check: they show on the Check sheet but never block Start. */
+    /** Warnings for the start check: they show on the Ready screen but never block Start. */
     @NonNull
     public static List<String> startWarnings(@NonNull Snapshot snapshot) {
         List<String> warnings = new ArrayList<>(1);

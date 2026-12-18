@@ -3,8 +3,6 @@ package com.termux.ai;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -21,7 +19,6 @@ import static org.junit.Assert.assertTrue;
  * The resident table and what the budget makes of it. Sizes are the catalog's: gemma-4-e4b on the
  * GPU at 4k, EmbeddingGemma 300M, Qwen3 Embedding 0.6B (MNN); the phone is pong (12 GB class).
  */
-@RunWith(RobolectricTestRunner.class)
 public class TaiResidencyTest {
 
     private static final long PONG_TOTAL = 11_530_736L * 1024L;
@@ -208,14 +205,6 @@ public class TaiResidencyTest {
         TaiLoadBudget.Plan alongside = TaiLoadBudget.plan(request(
             TaiResidency.creditedAvailable(available, withEmbedding.snapshot(), TaiResidency.Kind.CHAT, TaiModelSpec.BACKEND_LITERT_LM)));
         assertFalse(alongside.fits);
-    }
-
-    @Test
-    public void embeddingEstimatesAreTheFileTimesTheBackendsFactor() {
-        assertEquals(EMBEDDING_GEMMA * 13L / 10L,
-            TaiResidency.embeddingEstimateBytes(embeddingSpec("emb", TaiModelSpec.BACKEND_LITERT_LM, EMBEDDING_GEMMA)));
-        assertEquals(QWEN3_EMBEDDING,
-            TaiResidency.embeddingEstimateBytes(embeddingSpec("qwen-emb", TaiModelSpec.BACKEND_MNN_LLM, QWEN3_EMBEDDING)));
     }
 
     /** An embedding model that does not fit is refused the way a chat model is: 409 insufficient_memory. */

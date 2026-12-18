@@ -1,4 +1,4 @@
-# Termux Launcher
+# Trmx Launcher
 
 - [Home](index.md)
 
@@ -10,22 +10,24 @@
 ## Everyday
 
 - [Home screen and apps](Home_Screen_And_Apps.md)
+- [The Dock](Dock.md)
+- [Edit mode](Edit_Mode.md)
 - [Widgets](Widgets.md)
-- [Status bar](Status_Bar.md)
 - [Notifications](Notifications.md)
 - [Layout and full screen](Layout_And_Full_Screen.md)
 - [Look and themes](Look_And_Themes.md)
+- [Wallpaper](Wallpaper.md)
+- [Photo shader wallpapers](Photo_Shader_Wallpapers.md)
 
 ## Typing
 
 - [Keyboard](Keyboard.md)
-- [Extra keys](Extra_Keys.md)
 - [Keyboard shortcuts](Keyboard_Shortcuts.md)
 - [Custom keybindings](Custom_Keybindings.md)
 
 ## Terminal
 
-- [Panes, windows and sessions](Panes_Windows_And_Sessions.md)
+- [Workspaces, windows and panes](Panes_Windows_And_Sessions.md)
 - [Command palette and actions](Command_Palette_And_Actions.md)
 - [Touch, links and clipboard](Touch_Links_And_Clipboard.md)
 - [Terminal fonts](Terminal_Fonts.md)
@@ -38,10 +40,12 @@
 
 - [The Linux display](X11_Display.md)
 - [Linux apps from a distro](Linux_Apps_From_A_Distro.md)
+- [The environment Linux apps get](Linux_Environment.md)
+- [Desktops](Desktops.md)
 - [On-device AI](On_Device_AI.md)
 - [On-device AI models](On_Device_AI_Models.md)
+- [Context bar and command box](Context_Bar_And_Command_Box.md)
 - [Voice input](Voice_Input.md)
-- [Voice dictation (Groq)](Voice_Dictation.md)
 - [Text to speech](Text_To_Speech.md)
 - [tlstore](Tlstore.md)
 - [Permissions and Shizuku](Shizuku.md)
@@ -50,6 +54,7 @@
 
 - [launcherctl](LauncherCtl.md)
 - [LauncherCtl HTTP API](LauncherCtl_API.md)
+- [Agent skills](Agent_Skills.md)
 - [On-device AI backends](On_Device_AI_Backends.md)
 - [Settings map](Launcher_Settings.md)
 - [Troubleshooting](Launcher_Troubleshooting.md)

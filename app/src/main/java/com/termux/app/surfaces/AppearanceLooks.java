@@ -4,25 +4,19 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.app.dock.DockLayoutPolicy;
+import com.termux.shared.termux.settings.preferences.GlassMaterial;
 import com.termux.shared.termux.settings.preferences.TerminalContrastLevel;
-import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences.SurfaceSlot;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP;
 
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 /**
  * The Appearance editor's arithmetic (appearance-layout-editor SPEC §3.3–3.4), as pure functions.
  *
- * <p>The Look slider has five stops: the four Looks in {@link SurfacePresets#presets()} order —
- * Clear, Mist, Tint, Solid — and Custom last. At Custom the sheet shows a row of vertical sliders
- * whose set follows the selection ({@link #controls}): the global set with nothing tapped, or the
- * tapped element's own, with the buttons above them ({@link #doors}). Blur, Grain and Opacity are
- * the shared glass on the global set and the element's own values on an element.</p>
- *
- * <p>Layout mode's Corners and Margin (SPEC §3.5) are here too: the global shape, which no Look
- * sets (2026-10-01); the Custom row's Margin and Corner radius write the same keys.</p>
+ * <p>The Look slider has six stops: the five Looks in {@link SurfacePresets#presets()} order —
+ * Clear, Frosted, Tinted, Solid, Liquid — and Custom last; a surface's own value leaves a half at Custom by
+ * itself. The ranges and conversions of the cards' controls ({@link Control}) are here too, and
+ * the shape no Look sets: Corners and Margin.</p>
  *
  * <p>No views and no {@code Context}, so the rules are held by JVM tests.</p>
  */
@@ -33,9 +27,9 @@ public final class AppearanceLooks {
     // ------------------------------------------------------------------------------ the slider
 
     /** The Look ids, in slider order. Held against {@link SurfacePresets#presets()} by a test. */
-    static final String[] LOOK_IDS = {"minimal", "frost", "stock", "solid"};
+    static final String[] LOOK_IDS = {"minimal", "frost", "stock", "solid", "liquid"};
 
-    /** Four Looks and Custom. */
+    /** Five Looks and Custom. */
     public static final int STOP_COUNT = LOOK_IDS.length + 1;
 
     /** Custom is the last stop. */
@@ -77,66 +71,35 @@ public final class AppearanceLooks {
         return null;
     }
 
-    /** The slider's float value for a stop (the Slider works in floats, one step per stop). */
-    public static float sliderValueForStop(int stop) {
-        return clamp(stop, 0, CUSTOM_STOP);
-    }
-
-    /** The stop a slider value lands on. */
-    public static int stopForSliderValue(float value) {
-        return clamp(Math.round(value), 0, CUSTOM_STOP);
-    }
-
-    // ------------------------------------------------------------------------ what can be tapped
-
-    /** The elements a tap in the frame can select. The bare wallpaper selects none. */
-    public enum Target {
-        STATUS(SurfaceSlot.STATUS),
-        TERMINAL(SurfaceSlot.CANVAS),
-        DOCK(SurfaceSlot.DOCK),
-        KEYBOARD(SurfaceSlot.KEYBOARD);
-
-        /** The surface this target is. */
-        @NonNull public final SurfaceSlot slot;
-
-        Target(@NonNull SurfaceSlot slot) {
-            this.slot = slot;
-        }
-
-        @Nullable
-        public static Target forSlot(@Nullable SurfaceSlot slot) {
-            if (slot == null)
-                return null;
-            for (Target target : values()) {
-                if (target.slot == slot)
-                    return target;
-            }
-            return null;
-        }
-    }
-
-    // ------------------------------------------------------------------ the control sets
+    // ------------------------------------------------------------------ the controls
 
     /**
-     * A vertical slider of the Custom row, with the integer range its stored value maps onto.
+     * A slider of the editor's cards, with the integer range its stored value maps onto.
      * Icon size is the pinned icon in dp, and its slider runs over the range the dock gives under
      * the Style ({@link #iconSizeRangeDp}); the bounds here are only the ones no dock passes, the
-     * icon's floor and the deepest row. Key spacing is the key margin scale in tenths; the others
-     * are their own units (dp, percent, a count, a stop).
+     * icon's floor and the deepest row. Key spacing is the key margin scale in tenths; Key opacity
+     * the caps' opacity in percent (stored -1 leaves it to the theme); the others are their own units (dp, percent, a count, a stop). Glass is 0 to 100 over blur and grain
+     * ({@link GlassControls}); Shine and
+     * Depth are the glass's, app-wide, both 0 to 100 ({@link GlassMaterial},
+     * {@link GlassEdgeControls}). Text size is the shared size of the type the launcher draws, in
+     * percent of each surface's own, 80 to 150 in steps of 5. Split gap is the terminal's own: the
+     * gutter between split panes, 0 to 24 dp.
      */
     public enum Control {
-        BLUR(0, BLUR_MAX_DP, 1),
-        GRAIN(0, GRAIN_MAX, 1),
+        GLASS(GlassControls.GLASS_MIN, GlassControls.GLASS_MAX, 1),
         OPACITY(0, OPACITY_MAX, 1),
         TINT(0, TINT_MAX, 1),
-        MARGIN(0, MARGIN_MAX_DP, 1),
-        CORNER_RADIUS(0, CORNERS_MAX_DP, 1),
+        SHINE(GlassMaterial.MIN, GlassMaterial.MAX, 1),
+        KEY_OPACITY(TERMUX_APP.MIN_IN_APP_KEYBOARD_KEY_OPACITY,
+            TERMUX_APP.MAX_IN_APP_KEYBOARD_KEY_OPACITY, 1),
         KEY_RADIUS(0, KEY_CORNERS_MAX_DP, 1),
         KEY_SPACING(0, KEY_SPACING_MAX_TENTHS, 1),
         ICON_SIZE(Math.round(DockLayoutPolicy.MIN_DOCK_ICON_DP),
             DockLayoutPolicy.maxRowBandPx(1f), 1),
         APP_ICONS(APP_ICONS_MIN, APP_ICONS_MAX, 1),
-        CONTRAST(0, 2, 1);
+        CONTRAST(0, 2, 1),
+        DEPTH(GlassEdgeControls.MIN, GlassEdgeControls.MAX, 1),
+        SPLIT_GAP(0, TERMUX_APP.MAX_TERMINAL_PANE_GAP, 1);
 
         public final int min;
         public final int max;
@@ -154,17 +117,6 @@ public final class AppearanceLooks {
         }
     }
 
-    /**
-     * A button above the sliders: a door to another page, a menu, or the clock's popup. Keyboard
-     * theme and Clock are tonal buttons; Trail and Effect are the outlined menu buttons.
-     */
-    public enum Door {
-        KEYBOARD_THEME,
-        CLOCK,
-        TRAIL,
-        EFFECT
-    }
-
     /** Key spacing is the key margin scale, 0.0 to 8.0, in tenths. */
     public static final int KEY_SPACING_MAX_TENTHS = 80;
 
@@ -173,82 +125,28 @@ public final class AppearanceLooks {
     public static final int APP_ICONS_MAX = 10;
 
     /**
-     * The sliders of the Custom row for a selection, in legend order (left to right): the global
-     * set for nothing tapped (null), or the element's own. Blur, Grain, Opacity and Tint come first for
-     * everything, so the same four columns stay under the user's thumb as the selection changes.
-     */
-    @NonNull
-    public static List<Control> controls(@Nullable Target target) {
-        if (target == null)
-            return Arrays.asList(Control.BLUR, Control.GRAIN, Control.OPACITY, Control.TINT,
-                Control.MARGIN, Control.CORNER_RADIUS);
-        switch (target) {
-            case KEYBOARD:
-                return Arrays.asList(Control.BLUR, Control.GRAIN, Control.OPACITY,
-                    Control.TINT, Control.KEY_RADIUS, Control.KEY_SPACING);
-            case DOCK:
-                return Arrays.asList(Control.BLUR, Control.GRAIN, Control.OPACITY,
-                    Control.TINT, Control.ICON_SIZE, Control.APP_ICONS);
-            case TERMINAL:
-                return Arrays.asList(Control.BLUR, Control.GRAIN, Control.OPACITY,
-                    Control.TINT, Control.CONTRAST);
-            case STATUS:
-            default:
-                return Arrays.asList(Control.BLUR, Control.GRAIN, Control.OPACITY,
-                    Control.TINT);
-        }
-    }
-
-    /** The buttons above the sliders for a selection, in order; none for the global set. */
-    @NonNull
-    public static List<Door> doors(@Nullable Target target) {
-        if (target == null)
-            return Collections.emptyList();
-        switch (target) {
-            case KEYBOARD:
-                return Collections.singletonList(Door.KEYBOARD_THEME);
-            case TERMINAL:
-                return Arrays.asList(Door.TRAIL, Door.EFFECT);
-            case STATUS:
-                return Collections.singletonList(Door.CLOCK);
-            case DOCK:
-            default:
-                return Collections.emptyList();
-        }
-    }
-
-    /** The most sliders any selection has: the columns the sheet is built for. */
-    public static final int MAX_CONTROLS = 6;
-
-    /** The name in a legend such as "Blur · 12 dp": the part before the separator. */
-    @NonNull
-    public static String legendName(@NonNull CharSequence legend) {
-        String text = legend.toString();
-        int cut = text.indexOf(" \u00b7 ");
-        return cut > 0 ? text.substring(0, cut) : text;
-    }
-
-    /**
      * The Icon size slider's ends, {@code {min, max}} in dp: the smallest and largest pinned icon
-     * the dock draws under the Style on a screen of this density. The stored dock height scale
+     * the dock draws under the Style on a screen of this density, for a row that stands
+     * {@code alone} in its container or shares it. The stored dock height scale
      * moves the icon only between {@link DockLayoutPolicy#minUsefulScale} and
      * {@link DockLayoutPolicy#maxUsefulScale}, so a slider over these ends moves it everywhere.
      */
     @NonNull
-    public static int[] iconSizeRangeDp(boolean floating, float density) {
+    public static int[] iconSizeRangeDp(boolean floating, boolean alone, float density) {
         float d = safeDensity(density);
         return new int[] {
-            iconDp(DockLayoutPolicy.iconPxForScale(floating,
+            iconDp(DockLayoutPolicy.iconPxForScale(floating, alone,
                 DockLayoutPolicy.minUsefulScale(), d), d),
-            iconDp(DockLayoutPolicy.iconPxForScale(floating,
+            iconDp(DockLayoutPolicy.iconPxForScale(floating, alone,
                 DockLayoutPolicy.maxUsefulScale(floating), d), d)};
     }
 
     /** Where the Icon size slider stands for a stored dock height scale: the icon it draws. */
-    public static int iconSizeValueFor(boolean floating, float scale, float density) {
+    public static int iconSizeValueFor(boolean floating, boolean alone, float scale,
+                                       float density) {
         float d = safeDensity(density);
-        int[] range = iconSizeRangeDp(floating, d);
-        return clamp(iconDp(DockLayoutPolicy.iconPxForScale(floating,
+        int[] range = iconSizeRangeDp(floating, alone, d);
+        return clamp(iconDp(DockLayoutPolicy.iconPxForScale(floating, alone,
             DockLayoutPolicy.clampToUsefulScale(floating, scale), d), d), range[0], range[1]);
     }
 
@@ -257,18 +155,19 @@ public final class AppearanceLooks {
      * shipped preset that reads as this value is preferred, so the slider brought back to the
      * default's reading stores the default rather than a scale a pixel away from it.
      */
-    public static float dockScaleForIconSize(boolean floating, int iconDp, float density) {
+    public static float dockScaleForIconSize(boolean floating, boolean alone, int iconDp,
+                                             float density) {
         float d = safeDensity(density);
-        int[] range = iconSizeRangeDp(floating, d);
+        int[] range = iconSizeRangeDp(floating, alone, d);
         int dp = clamp(iconDp, range[0], range[1]);
         for (int i = 0; i < DockLayoutPolicy.sizePresetCount(); i++) {
             float preset = DockLayoutPolicy.sizePreset(i);
             if (preset >= DockLayoutPolicy.minUsefulScale()
                 && preset <= DockLayoutPolicy.maxUsefulScale(floating)
-                && iconSizeValueFor(floating, preset, d) == dp)
+                && iconSizeValueFor(floating, alone, preset, d) == dp)
                 return preset;
         }
-        return DockLayoutPolicy.scaleForIconPx(floating, Math.round(dp * d), d);
+        return DockLayoutPolicy.scaleForIconPx(floating, alone, Math.round(dp * d), d);
     }
 
     private static int iconDp(int px, float density) {
@@ -294,42 +193,12 @@ public final class AppearanceLooks {
         return Control.APP_ICONS.clamp(count);
     }
 
-    /** What row 2 holds (DECISIONS item 13). */
-    public enum Row {
-        /** Down: a Look stop. */
-        NONE,
-        /** The global Blur, Opacity and Grain: the Custom stop with nothing tapped. */
-        GLOBAL,
-        /** The tapped element's own controls. */
-        ELEMENT
-    }
-
-    /**
-     * Row 2 for a stop and a selection: nothing at a Look stop, the tapped element's controls at
-     * Custom with one tapped, and the global row at Custom with nothing tapped.
-     */
-    @NonNull
-    public static Row rowFor(int stop, @Nullable Target target) {
-        if (!isCustomStop(stop))
-            return Row.NONE;
-        return target == null ? Row.GLOBAL : Row.ELEMENT;
-    }
-
-    /**
-     * Whether a tap on the bare wallpaper deselects and brings the global set back: at the Custom
-     * stop it does; at a Look stop there is nothing selected and nothing to open, so it does
-     * nothing. The wallpaper has no controls of its own any more (Soften and Dim left the editor).
-     */
-    public static boolean wallpaperTapDeselects(int stop) {
-        return isCustomStop(stop);
-    }
-
     // ------------------------------------------------------------------------------ the controls
 
     /**
      * The global Opacity and Grain, in percent (DECISIONS item 13). Their ranges are the ones the
      * stored values already have (the material curves' clamp and the keyboard grain's ceiling),
-     * and cover every Look: Clear 10 / 4, Mist 60 / 8, Tint 46 / 14, Solid 92 / 0.
+     * and cover every Look: Clear 10 / 4, Mist 60 / 8, Tint 46 / 14, Solid 100 / 0.
      */
     public static final int OPACITY_MAX = 100;
     public static final int GRAIN_MAX = 100;
@@ -342,14 +211,17 @@ public final class AppearanceLooks {
         return clamp(value, 0, GRAIN_MAX);
     }
 
-    /** Tint is how much of the Material colour tint a surface wears, in percent; 100 is as before. */
+    /**
+     * Tint is how much accent colour a surface mixes in, in percent: 0 the Look's own colour, 35
+     * the Material blend the Tint Look wears, 100 the accent's container.
+     */
     public static final int TINT_MAX = 100;
 
     public static int tintPercent(int value) {
         return clamp(value, 0, TINT_MAX);
     }
 
-    /** Blur is one value for every surface, in dp. */
+    /** Blur is one value for every surface, in dp; Glass writes it ({@link GlassControls}). */
     public static final int BLUR_MAX_DP = 48;
 
     public static int blurDp(int value) {
@@ -402,28 +274,12 @@ public final class AppearanceLooks {
     /** Margin: all the air on screen. */
     public static final int MARGIN_MAX_DP = 48;
 
-    /** The terminal's own margin ceiling, which the shared Margin never writes past. */
-    public static final int TERMINAL_MARGIN_MAX_DP = 24;
-
     public static int cornersDp(int value) {
         return clamp(value, 0, CORNERS_MAX_DP);
     }
 
     public static int marginDp(int value) {
         return clamp(value, 0, MARGIN_MAX_DP);
-    }
-
-    /** The terminal's margin (its pane gap) a Margin value writes. */
-    public static int terminalMarginDp(int margin) {
-        return Math.min(TERMINAL_MARGIN_MAX_DP, marginDp(margin));
-    }
-
-    /**
-     * Where Margin stands: the side gap under both Styles, the air round Floating cards and the
-     * gutter round the Docked insert. The Style and the pane gap no longer change the read.
-     */
-    public static int marginValueFor(boolean floating, int sideGap, int paneGap) {
-        return marginDp(sideGap);
     }
 
     /** Legibility's three segments, in order. */
