@@ -12,74 +12,52 @@ Latest stable: v1.3.0.
 
 ## New in this drop
 <!-- Only what this drop adds over the one before it; replace the whole list at every drop. -->
-Everything pre.9 and pre.8 brought is still here, summed up under Experimental below.
+Everything pre.11, pre.10, pre.9 and pre.8 brought is still here, summed up under Experimental below.
 
 Coming from v1.3.0 or pre.7: the first start opens the first-launch guide, whose last step replaces your look, and every Dock and the look and layout start fresh; your wallpaper, Home pages, widgets, pinned apps and files stay.
 
 ### New
-- Full screen is back, on edit mode's Global card: it hides Android's bars, and in the Floating style the top bar moves up beside the camera.
-- A single window now fills the screen without a border, its look running to every edge; turn on Frame a single pane in Edit mode › Workspace › Shape to keep the frame, and set Title bar position to Off to hide title bars.
-- Fit panes, a new key for the extra keys bar, scales every pane pushed off the screen back inside its window.
-- Drag a card onto the trash can in Overview to close it.
-- The Dock's layout is easier to arrange: Launcher comes before Windows and panes, pick a section with its chip, an item shows its card alone, and App… finds any app by name with Linux and the launcher's own apps marked.
-- Turn the pinned apps' reflection and outline on or off in the Dock's layout.
-- Dock folders show their first three apps fanned out.
-- The command palette takes the Dock's place while open, standing on the keyboard, and shows its results in one compact row you scroll sideways.
-- Set up Linux apps lets you choose Wayland Display, which uses less battery, and checks your graphics on the home screen after Done.
-- After switching between X11 and Wayland, the launcher offers to install whatever the new display still needs.
-- Graphics acceleration marks the way that uses less battery on your phone, at the same smoothness, once the benchmark has proved it.
-- Per-app settings shows which settings you changed for each app, including where it opens.
-- Under Wayland Display, select text in a Linux app and middle-click to paste it into another; with a mouse, Linux apps show a text cursor over text, resize arrows at their edges and a hand over links.
+- Shader wallpapers now rest between wakes and play when you unlock, slide pages, switch windows or touch Home, so they barely use battery; Keep moving in the shader editor plays one all the time.
+- Shader wallpapers get Speed, Intensity and Colours, plus sliders for any knobs the shader offers.
+- Built-in shader wallpapers are now Sea Lanterns, Slow Burn (a lava lamp in your theme's colours), Starfield and Storm District; Aurora, Caustics and Water leave the list, and copies you saved keep working.
+- Share a shader wallpaper as a file, and add one someone sent you from Files or the shader editor.
+- Put any widget behind the subject of a depth photo; a clock you set there before is now the Clock widget, as it was.
+- Choose what is in front of a depth photo: tap things in or out of the front, with Undo and Start over. Only your photo's main subject starts in front, so floating specks stay behind.
+- Put any Dock action on a keyboard key's tap or swipes from edit mode.
+- Set how big the Dock's app icons are and how far apart they stand in the Apps item's card; once Apps is 2 rows tall, turn off Rows of apps there for one row of bigger icons.
+- Copy, cut, paste, select all and undo now work from a hardware keyboard in the launcher's text fields.
+- With High contrast text on in Android, text and the glass behind it stay at their clearest (#518).
 
 ### Changes
-- Unlike pre.9, a saved Workspace and a launcher restart start each terminal pane's program again, and Claude Code, Codex and OpenCode come back in their conversation once resume is set up (Save offers it).
-- Opening a saved Workspace that is already open takes you to it instead of opening a second copy.
-- Panes no longer fold into tabs when the keyboard comes up unless you turn on Fold panes into tabs on the Workspace's Shape card; with it on they fold with the keyboard up or down, the others as tabs above the Dock.
-- Under Wayland Display, Run benchmark on the Graphics acceleration page runs on your home screen, so Linux apps in windows get the fastest graphics instead of falling back to software.
-- The Dock has one design for its pinned apps: Peek glass, Lens beads and Wall strip are gone.
-- The top bar is slimmer, and the place chip beside your pinned apps is the same height as them.
-- The keyboard's handle is a thin line in its top edge, so the Dock sits closer to the keys and a floating keyboard is shorter.
-- Under Wayland Display on Android 12 and later, Linux apps run smoother and leave the launcher free while they animate; apps that draw with the GPU show straight on screen and use less power, and Firefox and GTK windows cost the launcher less.
-- Menus, sheets and floating windows soften what is behind them in every Look and stand clearly above what they open over; "Thicker glass behind text" now only makes glass more solid.
-- Text on menus, pop-ups, cards, the command palette and title bars stays readable over any wallpaper and with every Look, Prism included, and follows Contrast.
-- Closing a running window, killing a process or running a palette action asks on a small card instead of covering the screen.
-- The Workspace card is now in Look, Shape, Terminal and Display tabs, like Global, and dims the settings a single window does not use.
-- Overview follows your corner radius, and Overview and sheets over Home blur your widgets behind them.
-- Under Prism the app drawer, its search field and the keyboard wear clear glass.
-- With search at the top, the search field and Apps/Categories sit in one row, as at the bottom.
-- The highlighted search result spans the whole row, so it is easier to spot.
-- A floating window's title bar buttons open above the window instead of over its contents.
-- Switching panes with a tap leaves the keyboard down if you swiped it away; tap the pane again to bring it back.
-- Switches in edit mode are Material 3 switches.
-- Settings search finds a setting from its plural: "corners" lists Corner radius first.
-- A photo you set again no longer turns Depth effects on by itself; turn it on to get your saved depth, taps and clock back at once.
-- btop started through root lists every process on the phone, where its root tool allows.
+- With Live blur on and a still wallpaper, glass uses less power: it shows the stored blur wherever nothing else is behind it, and blurs live over windows and moving wallpapers.
+- Glass over a depth wallpaper arrives with the page after a swipe, with Live blur on or off, and going back to a Home page shows its glass at once.
+- Workspaces draw with less work under a moving wallpaper, and glass redraws with less memory churn when the wallpaper or its look changes.
+- The launcher frees memory on its own when the phone runs low on Android 14 and later, and holds less for a few days after the system had to close it. Animated images in the terminal pause where they are when memory runs low, instead of jumping back to their first frame.
+- Pages always slide; the Depth, Fade and Stack page transitions are gone.
+- Minimal mode is gone; for a plain terminal use Full screen and Title bar position Off.
+- The separate Layered photo screen is gone: make and tune Depth effects in edit mode.
+- The floating key pill on Home is gone; put those keys on the Dock. The layout editor no longer offers an Extra keys bar, and the "Toggle dock" and "Page switcher" actions, which did nothing any more, are gone, as are the Page switcher key and Page indicator setup cards.
+- The Dock's Pinned apps item is now called Apps, and the app calls itself Trmx Launcher everywhere, including the terminal's welcome banner.
+- Tapping a Home page in the Dock slides to it, as a swipe does; pinning an app or adding it to Home from its menu shows it landing there.
+- Under Prism, the app drawer, menus and the Floating keyboard have a light grain, as the sheets do.
+- The window title over the Dock's marks stays readable over busy pages in every Look.
+- Empty Home pages no longer show "Long-press to add widgets".
 
 ### Fixes
-- Installing Linux apps and desktops works on phones that use pacman packages.
-- Installing Linux apps waits for another install to finish instead of failing, and no longer fails with "failed retrieving file" when the package list is out of date.
-- Setting up Linux apps, desktops and graphics no longer stops when packages can't be updated right now, and the sound and graphics add-ons are installed regardless.
-- Firefox no longer shows black and white tiles when graphics are set to Phone's OpenGL.
-- Linux apps no longer drain the battery when the X display fails to start.
-- Home no longer closes when a widget or icon dragged to a new page is let go, or when several picked items are moved off a page and leave it empty.
-- Home no longer flashes black when dark mode switches or after unlocking.
-- Tapping the Termux Launcher notification opens the launcher again, and the app sorting or on-device AI notification opens Settings again.
-- Windows no longer smear the wallpaper after a swipe with the Clear or Prism look at no Blur.
-- Split panes can be dragged and resized with the keyboard up.
-- Panes keep their size when you go Home and come back, and resize once instead of several times entering or leaving full screen.
-- A pane pushed off the edge of its window fades away smoothly, right up to the top bar and the Dock, instead of showing an arrow.
-- When panes fold into tabs, the "+n" tab sits on the side its hidden panes are on.
-- Home no longer shows "Long-press to add widgets" under the wallpaper clock.
-- Home's Wallpaper tint no longer brightens partway through a swipe to a Workspace.
-- The command palette, terminal sheets and the sheets beside the Dock darken with the Wallpaper tint like the rest of the page.
-- With Live blur off, the app drawer's glass darkens with Home's Wallpaper tint like the rest of the page.
-- In the Floating style, the Dock, top bar and keyboard on a Workspace match your windows instead of looking darker at a high Wallpaper tint.
-- Search results in the app drawer stay readable under the Prism and Clear looks.
-- On a side Dock, the search and weather capsule wraps both buttons again instead of covering the search.
-- The lit search on a side Dock no longer spills past its capsule.
-- Keys grouped on a side Dock keep their labels and corners inside the group's capsule.
-- The Settings button on a Single screen app's pane opens that app's own settings.
-- Window tabs in the Dock keep room around their icon and number at any corner size, and a Linux app alone in its window shows its icon and name there.
+- Terminals in a Workspace no longer resize when you go Home and back, and the Dock no longer stays dark at the end of the slide back to Home.
+- Live glass now blurs a Linux window beneath it instead of showing it sharp.
+- The command palette no longer crashes on open when a contact you call often shows as a tile.
+- If you have not chosen a keyboard layout, your own ~/.termux/keyboard/layout.xml is used, after an upgrade from 1.x or from an earlier pre-release (#513).
+- Depth effects keeps the crop you set, and your clock, Tilt and Lock screen, when you set a new photo.
+- A new terminal window's card in Overview shows its prompt instead of a blank tile (#515).
+- Closing the keyboard over your windows no longer leaves a gap under them while it slides away.
+- Pressing Back twice to close the app drawer no longer flashes a dark block over the home screen.
+- Pressing Home from another Home page no longer slides the page dots after the page has already changed.
+- The keyboard under the app drawer is as frosted as the drawer, whatever its own Blur, and keeps its rim along the bottom.
+- Edit mode's preview no longer opens apps or the app drawer when you tap or swipe in it.
+- The shader editor scrolls in edit mode's Wallpaper card, so Frame rate and the settings under it can be reached.
+- The A-Z letters stay in place while you touch them, and with the A-Z row under your pinned apps, holding a letter shows its apps right in the pinned row.
+- Adding an app to a folder no longer makes the app drawer's icons flash.
 
 ## Experimental
 <!-- What is on pre and not yet in a stable, one line each; name the pull request or branch it came from,
@@ -87,6 +65,14 @@ and end the line with its status in an HTML comment: ready, stays: P2, P6 (the c
 or drop: reason (docs/agents/releasing.md, "Promoting from pre to a stable"). -->
 These may change or be dropped before they reach a stable release.
 
+- **New in v2.0.0-pre.12**:
+  - Shader wallpapers that rest, with knobs and sharing (ADR 0066, feat/wallpaper-rest-wake, feat/wallpaper-knobs, feat/wallpaper-import). <!-- stays: P1, P2; also ships feat/wallpaper-gallery, a Gallery row hidden until the hosted gallery lists a scene the app does not ship -->
+  - Any widget behind a depth photo's subject, and Choose what is in front (feat/depth-widget, feat/depth-redesign). <!-- stays: P1, P2 -->
+  - Glass that goes live only where something is beneath it, and stored glass that glides with the page (ADR 0067, feat/glass-route-policy, fix/stored-glide). <!-- stays: P1, P2 -->
+  - The launcher's own memory pressure and store sizing (feat/memory-budget). <!-- stays: P1, P2 -->
+  - Keyboard keys that hold any Dock action (feat/keyboard-key-actions). <!-- stays: P1, P2 -->
+- **New in v2.0.0-pre.11**:
+  - Bare on every widget but the Terminal (fix/widget-bare-everywhere). <!-- stays: P1, P2 -->
 - **New in v2.0.0-pre.10**:
   - Full screen and the top bar beside the camera (feat/full-screen-switch). <!-- stays: P1, P2 -->
   - A single window without a frame (feat/bare-single-window). <!-- stays: P1, P2 -->
@@ -143,5 +129,5 @@ These may change or be dropped before they reach a stable release.
 ## Editions
 <!-- Only what is exclusive to the Nix or VAJ build of this drop; say so when nothing is. -->
 - Nix: GUI apps, Coding agents and fastfetch are greyed out in First time setup.
-- Nix: the extra, experimental build nix-v2.0.0-pre.8.dns is still the pre.8 build and has none of this drop's fixes. It makes /etc/resolv.conf follow Android's active-network DNS on a newer Nix base (#229). It is untested and only takes effect on a fresh install, which erases the Nix store and home: back up first. Everyone else takes nix-v2.0.0-pre.10.
+- Nix: the extra, experimental build nix-v2.0.0-pre.8.dns is still the pre.8 build and has none of this drop's fixes. It makes /etc/resolv.conf follow Android's active-network DNS on a newer Nix base (#229). It is untested and only takes effect on a fresh install, which erases the Nix store and home: back up first. Everyone else takes nix-v2.0.0-pre.12.
 - VAJ: nothing exclusive in this drop.

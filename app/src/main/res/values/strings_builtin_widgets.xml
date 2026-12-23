@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- The launcher's own widgets, as the picker lists them. -->
-    <string name="builtin_widget_group">Termux Launcher</string>
+    <string name="builtin_widget_group">Trmx Launcher</string>
     <string name="builtin_widget_clock">Clock</string>
     <string name="builtin_widget_glance">Glance</string>
     <string name="builtin_widget_weather">Weather</string>
@@ -48,7 +48,7 @@
     <string name="builtin_widget_glass_subtitle">Background style for the widget</string>
     <string name="builtin_widget_settings_title">%1$s widget settings</string>
     <string name="builtin_widget_glass">Glass</string>
-    <string name="builtin_widget_glass_summary">Page follows Widgets on glass in the Look. On or Off sets this widget apart. Bare, on Clock and Weather, draws no card at all.</string>
+    <string name="builtin_widget_glass_summary">Page follows Widgets on glass in the Look. On or Off sets this widget apart. Bare draws no card at all.</string>
     <string name="builtin_widget_glass_follow">Page</string>
     <string name="builtin_widget_glass_on">On</string>
     <string name="builtin_widget_glass_off">Off</string>

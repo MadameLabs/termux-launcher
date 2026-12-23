@@ -41,11 +41,6 @@ public final class LookGlassStyle implements PaneSurfaceStyle, WidgetInkSource {
         /** Fancier Glass as it stands, or null for the plain frost. */
         @Nullable GlassRefraction.Look refraction();
         /**
-         * The page whose widgets are being dressed, so its own Widgets and page cells apply
-         * (ADR 0017); everywhere by default.
-         */
-        default int pageId() { return TermuxAppSharedPreferences.PAGE_WALL; }
-        /**
          * The element whose cells this style wears (ADR 0017): the Card-form widgets by default;
          * the command box popup names its own (MadameLabs fork).
          */
@@ -55,7 +50,7 @@ public final class LookGlassStyle implements PaneSurfaceStyle, WidgetInkSource {
         @Nullable WallpaperParallax parallax();
         /**
          * The glass this style wears in place of the Widgets element's, or null for that: a raised
-         * surface answers {@link ElevatedGlass#lookSpec} here.
+         * surface (the page bar's popup) answers the sheets' glass here.
          */
         @Nullable default LookGlassSpec spec() { return null; }
     }
@@ -122,15 +117,18 @@ public final class LookGlassStyle implements PaneSurfaceStyle, WidgetInkSource {
         if (mPage != null) return mPage.spec().withOwnOpacity(mOwnOpacity);
         LookGlassSpec own = mHost.spec();
         if (own != null) return own;
-        // The Card-form widgets wear the Widgets element (ADR 0017) on the page being drawn; a
-        // host naming another element wears that one's (MadameLabs fork). Under Trmx, widgets
-        // wear HOME_WIDGETS of the Trmx look instead.
+        TermuxAppSharedPreferences preferences = mHost.preferences();
+        boolean wallpaper = preferences != null && preferences.isUseSystemWallpaperEnabled();
+        // A host naming another element (the command box, MadameLabs fork) reads its own cells.
         TermuxAppSharedPreferences.SurfaceSlot slot = mHost.slot();
         if (slot != TermuxAppSharedPreferences.SurfaceSlot.WIDGETS) {
-            return LookGlassSpec.read(mHost.preferences(), slot, mHost.pageId());
+            ElementGlass glass = ElementGlass.of(preferences, slot.element,
+                TermuxAppSharedPreferences.PAGE_WALL);
+            return LookGlassSpec.of(wallpaper, glass.blurDp, glass.opacityPercent,
+                glass.grainPercent, glass.tintPercent, glass.cornersDp);
         }
-        return SheetLook.widgets(SheetLook.trmxLook(mHost.preferences()),
-            LookGlassSpec.read(mHost.preferences(), slot, mHost.pageId()));
+        // The Card-form widgets wear the Trmx look's Home widget glass.
+        return SheetLook.widgets(SheetLook.trmxLook(preferences), wallpaper);
     }
 
     /**
@@ -144,7 +142,7 @@ public final class LookGlassStyle implements PaneSurfaceStyle, WidgetInkSource {
     }
 
     /**
-     * Whether the AI page's pane wears this glass ({@link HomeCardDress}): a wearer beside Home's
+     * Whether the AI page's pane wears this glass ({@link HomeCardSkin}): a wearer beside Home's
      * widgets, so neither puts the other's frame down.
      */
     public void setPaneWorn(boolean worn) {
@@ -299,11 +297,17 @@ public final class LookGlassStyle implements PaneSurfaceStyle, WidgetInkSource {
     @Override public int paneGlassTintColor() {
         LookGlassSpec spec = spec();
         GlassSurfaceFactory glass = mChrome.glass();
-        // Under Trmx a Card-form widget also wears Trmx's Tint colour.
+        // Under Trmx a Card-form widget also wears Trmx's Tint colour; another element (the
+        // command box, MadameLabs fork) wears its own look grid cell.
         if (mHost.spec() == null) {
-            com.termux.app.look.TrmxLookStore trmxLook = SheetLook.trmxLook(mHost.preferences());
-            // Trmx off: nothing is built or read here.
-            if (trmxLook != null) glass = glass.withLook(SheetLook.widgetLook(trmxLook, glass.look()));
+            TermuxAppSharedPreferences.SurfaceSlot slot = mHost.slot();
+            if (slot != TermuxAppSharedPreferences.SurfaceSlot.WIDGETS) {
+                glass = glass.withLook(ElementGlass.of(mHost.preferences(), slot.element,
+                    TermuxAppSharedPreferences.PAGE_WALL).look(glass.look()));
+            } else {
+                glass = glass.withLook(SheetLook.widgetLook(SheetLook.trmxLook(mHost.preferences()),
+                    glass.look()));
+            }
         }
         return glass.look(spec.tintPercent)
             .flatTint(spec.surfaceColor(mHost.glassBaseColor()));
@@ -322,7 +326,8 @@ public final class LookGlassStyle implements PaneSurfaceStyle, WidgetInkSource {
         // The widgets always wore the rim; an element with a Rim cell of its own set to Off
         // (the command box, MadameLabs fork) goes without.
         if (mHost.slot() == TermuxAppSharedPreferences.SurfaceSlot.WIDGETS) return true;
-        return !ElementGlass.of(mHost.preferences(), mHost.slot().element, mHost.pageId()).rimOff();
+        return !ElementGlass.of(mHost.preferences(), mHost.slot().element,
+            TermuxAppSharedPreferences.PAGE_WALL).rimOff();
     }
 
     @Override @Nullable public Drawable paneGlassRim(float radiusPx) {

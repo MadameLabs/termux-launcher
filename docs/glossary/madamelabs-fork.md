@@ -3,18 +3,10 @@
 Terms added by the MadameLabs fork (migrated from the retired monolithic `docs/GLOSSARY.md`).
 
 **Command box** (MadameLabs fork):
-A text field for composing a command before it reaches the focused session: a row under the
-extra keys, or a floating card moved and resized by hand, opened by the **Toggle command box** key
-(`terminal.toggle_command_box`). It has its own glass card in Appearance. Guide:
-`docs/en/Context_Bar_And_Command_Box.md`.
-_Avoid_: command row (the row form's code name), caixa, input popup
-
-**Context chips** (MadameLabs fork):
-The chips that say where the focused pane is: machine, folder, and, while a coding agent runs,
-its chat and usage limits. They stand in the status bar's clock cell while the clock is off, or
-above the extra keys beside the **window chips** (the status bar put away). Fed by OSC 7 and
-`SetUserVar` (`ml_chat`, `ml_5h`, `ml_semana` and their `_reset`). Code: `app/contextbar`.
-_Avoid_: orientation bar (**Orientation** is portrait or landscape), barra de orientação, pills
+A floating card moved and resized by hand for composing a command before it reaches the focused
+session, opened by the **Toggle command box** key (`terminal.toggle_command_box`). It has its own
+glass card in Appearance. Guide: `docs/en/Command_Box.md`.
+_Avoid_: caixa, input popup
 
 **Layouts key** (MadameLabs fork):
 The in-app keyboard key, right of Alt (first on the bottom row of the numeric and Greek/math

@@ -62,7 +62,7 @@ glossary file to read for it.
 
 This checkout is **not** the upstream project. It is the Madame Labs fork of
 [PickleHik3/termux-launcher](https://github.com/PickleHik3/termux-launcher), rebased onto upstream's
-`nix-v2.0.0-pre.10` pre-release tag (synced 2026-12-18; previously `nix-v2.0.0-pre.7` on 2026-11-24) and built to install as **`com.termux`** with the Nix bootstrap. Everything
+`nix-v2.0.0-pre.12` pre-release tag (synced 2026-12-23; previously `nix-v2.0.0-pre.10` on 2026-12-18) and built to install as **`com.termux`** with the Nix bootstrap. Everything
 below this section is upstream's manual and still applies to the code; where it talks about
 editions, releases, pong, CI or `gh`, this section wins.
 
@@ -85,8 +85,8 @@ three wired to the one value: a merge that brings back a literal package name in
 silently builds the wrong app. The bootstrap is chosen separately by `TERMUX_PACKAGE_VARIANT`
 (default `apt-android-7`); this fork's build is the pair `com.termux` + `nix`. Because a Nix build
 can now carry the regular Termux package name, edition checks must go through
-`TourEdition.running(context)`, which also reads the build variant — never
-`TourEdition.of(packageName)` alone.
+`AppEdition.running(context)`, which also reads the build variant — never
+`AppEdition.of(packageName)` alone.
 
 **What the fork adds on top of upstream** (keep it through every sync):
 
@@ -96,8 +96,6 @@ can now carry the regular Termux package name, edition checks must go through
   that id in the app process, before any speech-model resolution, so nothing of the runtime
   process is involved. The key is the remote model's (`TaiRemoteSettings`, Groq preset): the fork
   keeps no key of its own. Cleanup is upstream's, unchanged.
-- The terminal toolbar's command input row below the key pages (`terminal_toolbar_command_row`,
-  `TerminalToolbarViewPager.bindCommandRow`).
 - Back lowers the embedded keyboard (`InAppKeyboardBack`, registered outermost in the back
   registry).
 - No system-IME lift on the accessory stack (`resolveAccessoryStackBottomMarginPx`):
@@ -109,24 +107,24 @@ can now carry the regular Termux package name, edition checks must go through
   activation work when the Nix build runs as `com.termux` (test:
   `scripts/nix/test-com-termux-profile-compat.py`).
 - The Claude GitHub workflows (`.github/workflows/claude.yml`, `claude-code-review.yml`).
-- The **context chips** (`app/contextbar`, `docs/en/Context_Bar_And_Command_Box.md`): machine,
-  folder, chat and usage limits of the focused pane, in the clock's cell or above the extra keys.
-  The terminal keeps the remote OSC 7 user and host and `SetUserVar` values for them
-  (`TerminalEmulator`, `ghostty_jni.c`); the foreground folder is read from procfs on a reader
-  thread (`ForegroundFolder`). The stored preference key is still `orientation_chips_in_row`.
 - The **floating command box** (`CommandBoxPopup`, `CommandBoxPreferencesFragment`), with its own
-  glass card in Appearance and the `terminal.toggle_command_box` tool.
+  glass card in Appearance and the `terminal.toggle_command_box` tool (`docs/en/Command_Box.md`).
 - The **full QWERTY layer** of the in-app keyboard (`full_qwerty.xml`, `switch_full` on Alt's
   down-left swipe; `inapp-keyboard/UPSTREAM.md`).
 - Show clock toggle (`status_clock_shown`), F1 to F12 on the numeric pad, and dead-key accents
   under the kitty keyboard protocol.
 
-**Syncing with upstream.** Apply the fork's own diff onto the newest `nix-v*-pre.N` tag (not `upstream/pre`, which builds the Termux edition) in a
-`sync/…` branch, resolve, build, then fast-forward `main`. Expect conflicts in
-`TermuxActivity` (voice fields and the accessory margin), `values/strings.xml` (both voice blocks
-stay), the keyboard/voice preference XML and `docs/en/` index pages. After resolving, check that
-`build.gradle`, `app/build.gradle`, `termux-shared/build.gradle` and `TermuxConstants` still read
-`termuxPackageName`, and that no new caller uses `AppEdition.of` with a package name alone.
+**Syncing with upstream.** Do **not** run `git rebase` directly on `main`: older merges in `main`'s
+history (`d97659f81b`) re-link old commits and cause `git rebase` to replay obsolete changes.
+Instead, collapse the fork's diff over the previous `nix-v*-pre.N` tag into a single commit via
+`git commit-tree` and `git cherry-pick` it onto the newest `nix-v*-pre.N` tag (not `upstream/pre`,
+which builds the Termux edition) in a `sync/…` branch, resolve, build, then link back to `main`
+with `git merge -s ours origin/main` before opening the PR. Expect conflicts in
+`TermuxActivity` (voice fields, command box and the accessory margin), `LookGlassStyle`,
+`values/strings.xml` (both voice blocks stay), `inapp-keyboard/src/main/res/values/layouts.xml`,
+and `project-docs/` check lists. After resolving, check that `build.gradle`, `app/build.gradle`,
+`termux-shared/build.gradle` and `TermuxConstants` still read `termuxPackageName`, and that no new
+caller uses `AppEdition.of` with a package name alone.
 
 **Building and installing this fork.** Build from the repo root with the Android SDK in
 `ANDROID_HOME` (or `local.properties`) and **JDK 21** in `JAVA_HOME`, as upstream's CI does — the

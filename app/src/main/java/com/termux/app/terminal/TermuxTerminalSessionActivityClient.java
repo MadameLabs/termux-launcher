@@ -1635,11 +1635,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public static double terminalContrastFloor(
             @Nullable com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences preferences) {
-        if (preferences == null) return com.termux.view.ContrastFloor.TEXT;
+        if (preferences == null && !com.termux.app.chrome.AndroidReading.highContrastText())
+            return com.termux.view.ContrastFloor.TEXT;
         // MadameLabs fork: with a fixed scheme (wallpaper colours off) no floor moves its colours;
         // 1:1 is met by every colour on every ground.
-        if (!preferences.isTerminalDynamicColorsEnabled()) return 1d;
-        return preferences.getTerminalContrastLevel().bodyTarget;
+        if (preferences != null && !preferences.isTerminalDynamicColorsEnabled()) return 1d;
+        return com.termux.app.chrome.LegibilityLevel.terminalContrast(preferences).bodyTarget;
     }
 
     private void onTerminalTextGroundSettled() {

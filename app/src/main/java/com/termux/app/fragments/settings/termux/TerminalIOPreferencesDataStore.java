@@ -57,14 +57,8 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
             case "terminal_clipboard_cleanup":
                 mPreferences.setClipboardCleanupEnabled(value);
                 break;
-            case "status_clock_shown": // context bar (MadameLabs fork)
+            case "status_clock_shown": // MadameLabs fork
                 mPreferences.setStatusClockShown(value);
-                break;
-            case "orientation_chips_in_row": // context bar (MadameLabs fork)
-                mPreferences.setContextChipsInRow(value);
-                break;
-            case "command_box_popup": // MadameLabs fork
-                mPreferences.setCommandBoxPopup(value);
                 break;
             case "top_pane_clock_am_pm":
                 mPreferences.setTopPaneClockAmPmEnabled(value);
@@ -128,12 +122,8 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.isOsc52ClipboardReadEnabled();
             case "terminal_clipboard_cleanup":
                 return mPreferences.isClipboardCleanupEnabled();
-            case "status_clock_shown": // context bar (MadameLabs fork)
+            case "status_clock_shown": // MadameLabs fork
                 return mPreferences.isStatusClockShown();
-            case "orientation_chips_in_row": // context bar (MadameLabs fork)
-                return mPreferences.isContextChipsInRow();
-            case "command_box_popup": // MadameLabs fork
-                return mPreferences.isCommandBoxPopup();
             case "top_pane_clock_am_pm":
                 return mPreferences.isTopPaneClockAmPmEnabled();
             case "show_key_hints":

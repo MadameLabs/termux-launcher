@@ -8,19 +8,13 @@
         app:title="@string/settings_layout_editor_title"
         app:summary="@string/settings_appearance_door_summary" />
 
-    <!-- MadameLabs fork: the context bar's own rows (the clock switch, the chips above the
-         keys and the chips' corner); the rest of the bar is the editor's Status bar card. -->
-    <PreferenceCategory app:title="@string/settings_status_context_chips_header">
+    <!-- MadameLabs fork: clock switch and chip corner radius; the rest of the bar is the editor's Status bar card. -->
+    <PreferenceCategory app:title="@string/settings_status_clock_header">
         <SwitchPreferenceCompat
             app:key="status_clock_shown"
             app:title="@string/settings_status_clock_shown_title"
             app:summary="@string/settings_status_clock_shown_summary"
             app:defaultValue="true" />
-        <SwitchPreferenceCompat
-            app:key="orientation_chips_in_row"
-            app:title="@string/settings_context_chips_in_row_title"
-            app:summary="@string/settings_context_chips_in_row_summary"
-            app:defaultValue="false" />
         <ListPreference
             app:key="status_indicator_corner_radius"
             app:title="@string/termux_surface_tuning_indicator_radius"

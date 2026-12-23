@@ -107,7 +107,6 @@ public final class SettingsRowIcons {
         // General
         key(R.drawable.ic_ms_speed, "animation_speed", "speech_output_speed", "tai_benchmark");
         key(R.drawable.ic_ms_animation, "terminal_cursor_trail", "terminal_cursor_trail_style");
-        key(R.drawable.ic_ms_swap_horiz, "app_launcher_home_page_transition");
         key(R.drawable.ic_ms_vibration, "app_haptics_enabled", "keyboard_vibration_link",
             "keyboard_typing_vibration_link");
         key(R.drawable.ic_ms_touch_app, "app_launcher_row_haptics", "keyboard_sub_typing", "touchMode");
@@ -175,10 +174,9 @@ public final class SettingsRowIcons {
         key(R.drawable.ic_ms_gesture, "home_gestures_helper");
         key(R.drawable.ic_ms_widgets, "app_launcher_widget_pane_enabled", "widgets_on_glass");
         key(R.drawable.ic_ms_schedule, "app_launcher_builtin_widget_style", "top_pane_clock_am_pm",
-            "status_clock_shown", "orientation_chips_in_row",
-            "status_indicator_corner_radius");
+            "status_clock_shown", "status_indicator_corner_radius");
         // MadameLabs fork: Settings › Terminal › Command box.
-        key(R.drawable.ic_ms_edit_note, "command_box", "command_box_popup");
+        key(R.drawable.ic_ms_edit_note, "command_box");
         key(R.drawable.ic_ms_palette, "command_box_text_colors", "command_box_glass");
         key(R.drawable.ic_ms_format_size, "command_box_text_size");
         key(R.drawable.ic_ms_text_fields, "command_box_text_size_follows_terminal");
@@ -257,8 +255,7 @@ public final class SettingsRowIcons {
         key(R.drawable.ic_ms_font_download, "terminal_fonts", "fonts_use_font_ttf");
         key(R.drawable.ic_ms_fullscreen, "fullscreen");
         key(R.drawable.ic_ms_vertical_split, "split_pane_controls");
-        key(R.drawable.ic_ms_keyboard_command_key, "show_key_hints", "in_app_keyboard_extra_keys",
-            "edit_extra_keys_row");
+        key(R.drawable.ic_ms_keyboard_command_key, "show_key_hints", "in_app_keyboard_extra_keys");
         key(R.drawable.ic_ms_auto_awesome_mosaic, "pane_dwindle_default");
         key(R.drawable.ic_ms_center_focus_strong, "pane_focus_grows");
         key(R.drawable.ic_ms_swipe, "terminal_body_swipe");
@@ -274,7 +271,6 @@ public final class SettingsRowIcons {
         key(R.drawable.ic_ms_language, "pass_ctrl_space_to_android", "keyboard_sub_layout", "keyboard_voice_language");
         key(R.drawable.ic_ms_favorite, "keyboard_credits_text");
         key(R.drawable.ic_ms_shop, "keyboard_credits_play");
-        key(R.drawable.ic_ms_match_case, "extra_keys_text_all_caps");
         key(R.drawable.ic_ms_keyboard_external_input, "keyboard_sub_hardware");
         key(R.drawable.ic_ms_keyboard_command_key, "keys_leader_row");
         key(R.drawable.ic_ms_width, "in_app_keyboard_floating_width");

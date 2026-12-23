@@ -126,9 +126,6 @@ final class GhosttyNative {
      */
     static final int EVENT_PROGRAM_STATUS = 6;
 
-    /** context bar (MadameLabs fork): OSC 1337 SetUserVar; {@code first} is {@code name=base64}. */
-    static final int EVENT_USER_VAR = 7;
-
     /** OSC 133 steps in {@link #EVENT_PROMPT}. */
     static final int SEMANTIC_PROMPT_START = 1;
     static final int SEMANTIC_INPUT_START = 2;

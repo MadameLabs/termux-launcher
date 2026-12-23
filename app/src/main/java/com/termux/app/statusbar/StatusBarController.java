@@ -149,8 +149,6 @@ public final class StatusBarController {
         com.termux.app.statusbar.StatusCardHost statusCardHost();
         /** Whether anything shows the stats now, and the sampler's interval for {@code normalMs}. */
         boolean statsConsumerVisible();
-        /** MadameLabs fork: whether the pills and chips stand in the keys panel, so the bar goes. */
-        default boolean placeStripDocked() { return false; }
         long statsInterval(long normalMs);
         /** The sampler's interval with only the bar, and with the card open, ms. */
         long statsBarIntervalMs();
@@ -1109,8 +1107,7 @@ public final class StatusBarController {
         View host = mHost.findViewById(R.id.terminal_window_bar_host);
         if (!(host instanceof ViewGroup)) return;
         // Put away in the Layout editor: the bar and its fold go, and the content takes the band.
-        // MadameLabs fork: also while the pills and chips stand in the keys panel.
-        if (layout.slot(Element.STATUS).hidden || mHost.placeStripDocked()) {
+        if (layout.slot(Element.STATUS).hidden) {
             if (mHost.dockRows().statusBarShown()) {
                 cancelTopStatusBarAnimator();
                 finishStatusBarTerminalResize(endTopStatusBarDrag(), true);

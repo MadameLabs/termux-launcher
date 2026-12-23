@@ -2,8 +2,8 @@
 <!-- MadameLabs fork: Settings › Terminal › Command box. -->
 <resources>
     <string name="settings_command_box_title">Command box</string>
+    <string name="command_box_hint">Type a command…</string>
     <string name="settings_command_box_summary">The popup, its glass and its text</string>
-    <string name="settings_command_box_open_header">Opening</string>
     <string name="settings_command_box_glass_header">Glass</string>
     <string name="settings_command_box_glass_title">Glass in Appearance</string>
     <string name="settings_command_box_glass_summary">Its own card: frost, opacity, tint, colour, corners, depth, edge, grain and rim.</string>

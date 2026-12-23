@@ -17,7 +17,7 @@ Include:
 ## Scope
 
 In scope: what this fork adds or changes — the Groq speech engine (it sends dictation audio to
-Groq with the remote model's key), the terminal command input row, the `com.termux` + Nix build identity and
+Groq with the remote model's key), the floating command box, the `com.termux` + Nix build identity and
 `scripts/nix/com-termux-profile-compat.nix`.
 
 Report elsewhere:

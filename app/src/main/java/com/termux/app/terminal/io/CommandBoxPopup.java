@@ -30,8 +30,8 @@ import com.termux.R;
 /**
  * MadameLabs fork: the command box as a floating popup, the way the scratchpad floats a terminal.
  * A multi-line field whose text wraps, so a message longer than a line can be read and revised
- * before it goes. The keyboard's Enter still sends it to the focused session, as the command row
- * does, and the popup closes; closing it without sending keeps the draft. It is dragged by its
+ * before it goes. The keyboard's Enter sends it to the focused session and the popup closes;
+ * closing it without sending keeps the draft. It is dragged by its
  * header and resized from its corner, and where it stood is kept as a fraction of its parent, so
  * it comes back there and always fits above the keyboard the window has been resized for.
  */
@@ -41,7 +41,7 @@ public final class CommandBoxPopup {
     public interface Host {
         /** Sends {@code text} to the focused session ("\r" for an empty box); false without one. */
         boolean send(@NonNull String text);
-        /** Gives the system keyboard to {@code field}, as the command row does. */
+        /** Gives the system keyboard to {@code field}. */
         void beginInput(@NonNull EditText field);
         /** Hands typing back to the terminal. */
         void endInput();
@@ -273,7 +273,7 @@ public final class CommandBoxPopup {
         field.setGravity(Gravity.TOP | Gravity.START);
         field.setBackground(null);
         field.setTextColor(onSurface);
-        field.setHint(R.string.extra_keys_command_hint);
+        field.setHint(R.string.command_box_hint);
         field.setHintTextColor(hint);
         if (draft != null) field.setText(draft);
         field.setPadding(dp(12), dp(4), dp(12), dp(12));
