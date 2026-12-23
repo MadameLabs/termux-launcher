@@ -1211,7 +1211,7 @@ public final class X11LinuxAppRunner {
      * list holds these pieces, so elsewhere the notice only says what is wrong ({@code sub}).
      */
     private void offerMissing(int title, int sub, int tapSub, int nothing) {
-        if (com.termux.app.AppEdition.of(context.getPackageName()) != com.termux.app.AppEdition.TERMUX) {
+        if (com.termux.app.AppEdition.running(context) != com.termux.app.AppEdition.TERMUX) {
             com.termux.app.notice.AppNotice.show(context, com.termux.app.notice.AppNoticeItem.Kind.INFO,
                 context.getString(title), context.getString(sub), true);
             return;
@@ -1230,7 +1230,7 @@ public final class X11LinuxAppRunner {
      */
     private void noticeDesktopPiecesOnce(@NonNull LinuxAppCatalog.LinuxApp app) {
         DesktopCatalogue.Desktop desktop = PIECES_NOTICED.get() ? null
-            : piecesDesktop(app, com.termux.app.AppEdition.of(context.getPackageName()));
+            : piecesDesktop(app, com.termux.app.AppEdition.running(context));
         if (desktop == null) return;
         EXECUTOR.execute(() -> {
             java.io.File prefix = new java.io.File(

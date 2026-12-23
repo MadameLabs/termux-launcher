@@ -24,7 +24,7 @@ final class FirstTimeSetupFacts {
     static FirstTimeSetupPlan.Facts read(@NonNull Context context, boolean updater) {
         FirstTimeSetupPlan.Facts facts = new FirstTimeSetupPlan.Facts();
         facts.updater = updater;
-        facts.edition = AppEdition.of(context.getPackageName());
+        facts.edition = AppEdition.running(context);
         try {
             facts.ghosttyAvailable = com.termux.terminal.TerminalEngine.isAvailable();
         } catch (Throwable e) {

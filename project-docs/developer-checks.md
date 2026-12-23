@@ -15,3 +15,8 @@ cut the developer works this list or accepts what is left (recorded as in
 
 Cleared 2026-12-18: every item was dropped unchecked (the list as it stood is in git at
 39df2412c2).
+
+## MadameLabs fork (2026-11-16)
+- 2026-11-16 · CommandBoxPopup · The floating command box by hand: drag and resize,
+  the arrows key's swipes and corners, the space bar's slide, Send's swipe up, dictation; and
+  whether the full QWERTY pad's 13-unit keys are wide enough for a thumb in portrait · Poco F7.

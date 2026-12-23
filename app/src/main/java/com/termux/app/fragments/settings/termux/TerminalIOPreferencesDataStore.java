@@ -57,6 +57,9 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
             case "terminal_clipboard_cleanup":
                 mPreferences.setClipboardCleanupEnabled(value);
                 break;
+            case "status_clock_shown": // MadameLabs fork
+                mPreferences.setStatusClockShown(value);
+                break;
             case "top_pane_clock_am_pm":
                 mPreferences.setTopPaneClockAmPmEnabled(value);
                 break;
@@ -119,6 +122,8 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.isOsc52ClipboardReadEnabled();
             case "terminal_clipboard_cleanup":
                 return mPreferences.isClipboardCleanupEnabled();
+            case "status_clock_shown": // MadameLabs fork
+                return mPreferences.isStatusClockShown();
             case "top_pane_clock_am_pm":
                 return mPreferences.isTopPaneClockAmPmEnabled();
             case "show_key_hints":
@@ -161,6 +166,12 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
             mPreferences.setTopPaneClockAlignment(value);
         } else if ("status_bar_cutout_mode".equals(key)) {
             mPreferences.setStatusBarCutoutMode(value);
+        } else if ("status_indicator_corner_radius".equals(key)) { // MadameLabs fork
+            try {
+                mPreferences.setStatusIndicatorCornerRadius(Integer.parseInt(value));
+            } catch (NumberFormatException e) {
+                mPreferences.setStatusIndicatorCornerRadius(-1);
+            }
         }
     }
 
@@ -175,6 +186,9 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
         }
         if ("status_bar_cutout_mode".equals(key)) {
             return mPreferences.getStatusBarCutoutMode();
+        }
+        if ("status_indicator_corner_radius".equals(key)) { // MadameLabs fork
+            return Integer.toString(mPreferences.getStatusIndicatorCornerRadius());
         }
         return defValue;
     }

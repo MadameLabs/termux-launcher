@@ -125,7 +125,7 @@ public class GuiAppsSetupGuideFragment extends Fragment {
         Bundle args = getArguments();
         String override = args == null ? null : args.getString(ARG_EDITION);
         mEdition = override != null ? AppEdition.valueOf(override)
-            : AppEdition.of(context.getPackageName());
+            : AppEdition.running(context);
         mPrefs = GuiAppsSetupGuide.preferences(context);
         String storedUser = mPrefs.getString(GuiAppsSetupGuide.KEY_USER, null);
         mUser = GuiAppsSetup.isValidUser(storedUser) ? storedUser : GuiAppsSetup.DEFAULT_USER;

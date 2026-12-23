@@ -15,6 +15,9 @@ on:
   push:
     branches:
       - nix-edition
+      # MadameLabs fork: the sync and feature branches run the tests too.
+      - 'sync/**'
+      - 'feat/**'
 
 
 concurrency:
@@ -69,7 +72,8 @@ jobs:
           GRADLE_OPTS: >-
             -Dorg.gradle.internal.http.connectionTimeout=120000
             -Dorg.gradle.internal.http.socketTimeout=120000
-          GRADLE_MAX_ATTEMPTS: "5"
+          # MadameLabs fork: a failing test costs one retry (~9 min each), not four.
+          GRADLE_MAX_ATTEMPTS: "2"
           GRADLE_RETRY_SLEEP_SECONDS: "20"
           GRADLE_REFRESH_FROM_ATTEMPT: "2"
         run: |
@@ -79,6 +83,8 @@ jobs:
         shell: bash {0}
         env:
           PACKAGE_VARIANT: ${{ matrix.package_variant }}
+          # MadameLabs fork: the APK installs over com.termux on the POCO F7 (see AGENTS.md).
+          TERMUX_APP_PACKAGE_NAME: com.termux
           # Empty on a push: only a manual run can ask for a release build.
           BUILD_TYPE: ${{ inputs.build_type || 'staging' }}
           GRADLE_OPTS: >-

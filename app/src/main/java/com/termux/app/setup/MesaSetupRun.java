@@ -71,7 +71,7 @@ public final class MesaSetupRun {
      */
     public static void start(@NonNull Context context, boolean installedBootstrapNow) {
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        if (AppEdition.of(app.getPackageName()) != AppEdition.TERMUX) return;
+        if (AppEdition.running(app) != AppEdition.TERMUX) return;
         InstallRun runner = InstallRun.get(app);
         EXECUTOR.execute(() -> {
             SharedPreferences store = store(app);
@@ -90,7 +90,7 @@ public final class MesaSetupRun {
      */
     public static void arm(@NonNull Context context) {
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        if (AppEdition.of(app.getPackageName()) != AppEdition.TERMUX) return;
+        if (AppEdition.running(app) != AppEdition.TERMUX) return;
         InstallRun runner = InstallRun.get(app);
         EXECUTOR.execute(() -> {
             SharedPreferences store = store(app);
@@ -107,7 +107,7 @@ public final class MesaSetupRun {
     @NonNull
     public static MesaFirstSetup.CardState cardState(@NonNull Context context) {
         SharedPreferences store = store(context);
-        return MesaFirstSetup.card(AppEdition.of(context.getPackageName()),
+        return MesaFirstSetup.card(AppEdition.running(context),
             MesaFirstSetup.phaseOf(store == null ? null : store.getString(KEY_PHASE, null)),
             RUNNING.get(), overlayOf(store == null ? null : store.getString(KEY_OVERLAY, null)));
     }
@@ -137,7 +137,7 @@ public final class MesaSetupRun {
         store.edit().putString(KEY_OVERLAY, answer.state.name()).apply();
         boolean online = isOnline(app);
         boolean busy = runner.busy();
-        MesaFirstSetup.Step step = MesaFirstSetup.next(AppEdition.of(app.getPackageName()), phase,
+        MesaFirstSetup.Step step = MesaFirstSetup.next(AppEdition.running(app), phase,
             prefixReady(), busy, answer.state, online, System.currentTimeMillis(),
             store.getLong(KEY_FAILED_AT, 0L));
         switch (step) {

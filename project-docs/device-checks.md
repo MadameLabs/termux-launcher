@@ -14,3 +14,7 @@ Seen items are **deleted**, never ticked; the commit or a bug is the record.
 Cleared 2026-12-18: every item was dropped unchecked (the list as it stood is in git at
 39df2412c2).
 
+## MadameLabs fork (2026-11-16)
+- **Full QWERTY pad (2026-11-16, MadameLabs fork).** On the Poco F7 over scrcpy:
+  Alt's down-left swipe opens the full QWERTY pad, `` ` `` types a backtick, F5 reaches
+  `htop`, and the same swipe returns to the text layout · Poco F7, `adb -s <serial>`.

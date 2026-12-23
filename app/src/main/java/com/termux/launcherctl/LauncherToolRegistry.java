@@ -421,6 +421,9 @@ public final class LauncherToolRegistry {
     public static final String TOOL_WORKSPACE_LOAD = "workspace.load";
     public static final String TOOL_WORKSPACE_LIST = "workspace.list";
     public static final String TOOL_WORKSPACE_DELETE = "workspace.delete";
+    /** MadameLabs fork: the command box popup (CommandBoxPopup). */
+    public static final String TOOL_TERMINAL_TOGGLE_COMMAND_BOX = "terminal.toggle_command_box";
+
     /** The Workspace below or above (leader+PageDown / PageUp). */
     public static final String TOOL_WORKSPACE_NEXT = "workspace.next";
     public static final String TOOL_WORKSPACE_PREVIOUS = "workspace.previous";
@@ -444,6 +447,7 @@ public final class LauncherToolRegistry {
     /** A new Pane where you are: under Trmx it splits the focused one or opens a Window (ADR 0050, leader+Enter). */
     public static final String TOOL_PANE_NEW = "pane.new";
     /** Split the focused Pane along its longer side (leader+J), or the other way (leader+Shift+J). */
+
     public static final String TOOL_PANE_SPLIT = "pane.split";
     public static final String TOOL_PANE_SPLIT_OTHER = "pane.split_other";
     /** Close the focused Pane and end its shell (leader+W). Not {@link #TOOL_PANE_CLOSE}, the API's close by id. */
@@ -821,6 +825,12 @@ public final class LauncherToolRegistry {
             ToolRisk.LOW, false, ToolExecutor.TERMINAL,
             CATEGORY_TERMINAL, R.string.tool_extra_keys_edit, R.string.tool_desc_extra_keys_edit,
             null);
+        addUi(map, TOOL_TERMINAL_TOGGLE_COMMAND_BOX,
+            "Show or hide the command box popup, a floating multi-line field whose Enter sends its text to the focused session.",
+            schemaEmpty(),
+            ToolRisk.LOW, false, ToolExecutor.TERMINAL,
+            CATEGORY_TERMINAL, R.string.tool_terminal_toggle_command_box,
+            R.string.tool_desc_terminal_toggle_command_box, null);
         // Offered as a row per page, which is also the only way to reach the relative moves:
         // "left" and "right" have no tool of their own.
         addUi(map, TOOL_WALL_GO,

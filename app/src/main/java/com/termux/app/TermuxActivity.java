@@ -2236,6 +2236,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                     || (mChromeGlass != null && mChromeGlass.madeWear() != null
                         && mChromeGlass.madeWear().holds(frame))
                     || (mLookGlass != null && mLookGlass.holds(frame))
+                    || (mCommandBoxGlass != null && mCommandBoxGlass.holds(frame))
                     || (mDrawerCardGlass != null && mDrawerCardGlass.holds(frame))
                     || (mRaisedGlass != null && mRaisedGlass.holds(frame))
                     || isSharedWallpaperBlurFrameInUse(frame));
@@ -2251,6 +2252,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mHomeFloatClearFrame = null;
             mWallBehindFrame = null;
             if (mLookGlass != null) mLookGlass.onCacheCleared();
+            if (mCommandBoxGlass != null) mCommandBoxGlass.onCacheCleared();
             if (mDrawerCardGlass != null) mDrawerCardGlass.onCacheCleared();
             if (mRaisedGlass != null) mRaisedGlass.onCacheCleared();
             // Trmx's glass keeps the frame it draws while the cache blurs its replacement (it
@@ -3324,6 +3326,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // was not rebuilt after all.
         if (mEditWallpaper != null) mEditWallpaper.unpark();
         if (mDepthEffects != null) mDepthEffects.unpark();
+        syncChipRadius();
         // Back after a trim: a policy event, so the Live kinds return at once.
         mGlass.setMemoryShort(false);
         // Live window residency: the rings are rebuilt around the place in front.
@@ -5089,6 +5092,64 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         };
     }
 
+    /** MadameLabs fork: the command box popup's glass; see {@link #commandBoxGlassStyle}. */
+    @Nullable private com.termux.app.chrome.LookGlassStyle mCommandBoxGlass;
+    /** What the popup was last dressed with ({@link com.termux.app.chrome.LookGlassStyle#key}). */
+    @Nullable private Object mCommandBoxGlassKey;
+
+    /**
+     * MadameLabs fork: the command box popup's glass, its own element of the look grid (ADR 0017,
+     * {@code look.<property>.command_box}), worn as a pane wears the terminal's: the same shared
+     * blur frames, grain, rim, Fancier Glass and wallpaper pan, on the Terminal page's cells.
+     */
+    @NonNull
+    private com.termux.app.chrome.LookGlassStyle commandBoxGlassStyle() {
+        if (mCommandBoxGlass == null) {
+            mCommandBoxGlass = new com.termux.app.chrome.LookGlassStyle(this, mChrome,
+                new com.termux.app.chrome.LookGlassStyle.Host() {
+                    @Override public TermuxAppSharedPreferences preferences() { return mPreferences; }
+                    @Override public View wallpaperFrame() {
+                        return findViewById(R.id.activity_termux_root_view);
+                    }
+                    @Override public boolean wallpaperBlurs() { return wallpaperSampleable(); }
+                    // The terminal's surface hue: the box is the terminal's input.
+                    @Override public int glassBaseColor() { return resolveTerminalSurfaceColor(); }
+                    @Override public com.termux.app.chrome.GlassRefraction.Look refraction() {
+                        return mFancierGlassLook;
+                    }
+                    @NonNull @Override
+                    public TermuxAppSharedPreferences.SurfaceSlot slot() {
+                        return TermuxAppSharedPreferences.SurfaceSlot.COMMAND_BOX;
+                    }
+                    @Override public com.termux.app.chrome.WallpaperParallax parallax() {
+                        return mWallpaperParallax;
+                    }
+                });
+        }
+        return mCommandBoxGlass;
+    }
+
+    /**
+     * Re-dresses the command box popup when what it wears has moved: a look write, a wallpaper
+     * change, or the blur frame it asked for landing (the key holds the frame by identity, as
+     * the widgets' does). Worn only while the popup shows, so a closed popup holds no frame.
+     */
+    private void refreshCommandBoxGlass() {
+        com.termux.app.terminal.io.CommandBoxPopup popup = mCommandBoxPopup;
+        boolean shown = popup != null && popup.isShown();
+        if (!shown) {
+            if (mCommandBoxGlass != null) mCommandBoxGlass.setWorn(false);
+            mCommandBoxGlassKey = null;
+            return;
+        }
+        com.termux.app.chrome.LookGlassStyle style = commandBoxGlassStyle();
+        style.setWorn(true);
+        Object key = style.key();
+        if (key.equals(mCommandBoxGlassKey)) return;
+        mCommandBoxGlassKey = key;
+        popup.applyStyle(style);
+    }
+
     /** The Look's glass Home's widgets wear; see {@link #lookGlassStyle}. */
     @Nullable private com.termux.app.chrome.LookGlassStyle mLookGlass;
 
@@ -5243,6 +5304,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (gutterBody != null && shouldUseWallpaperPassthroughMode())
             applyFrameGutterGlass(gutterBody, frameGlassShows(isTerminalPaneGlassActive()));
         Trace.endSection();
+        // MadameLabs fork: the command box popup's own element, in the same pass; before the
+        // panes' early returns, so a frame that just landed reaches it as it reaches them.
+        refreshCommandBoxGlass();
         // The open drawer's section switch wears the card's own glass and frame.
         Trace.beginSection("Frost.terminal.drawer");
         if (mSheets.appDrawerControllerIfBuilt() != null)
@@ -17912,6 +17976,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             return raiseKeyboardForEditor();
         }
 
+        @Override public void previewCommandBox(boolean shown) {
+            TermuxActivity.this.previewCommandBox(shown);
+        }
+
         @Override public void hideInAppKeyboardForEditor() {
             // Its eye in the Elements list: you put the keyboard away.
             if (mInAppKeyboard != null)
@@ -18933,6 +19001,18 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
 
         @Override
+        public void requestFullLayout() {
+            if (mInAppKeyboard != null)
+                mInAppKeyboard.requestFullLayout();
+        }
+
+        @Override
+        public void requestSymbolsLayout() {
+            if (mInAppKeyboard != null)
+                mInAppKeyboard.requestSymbolsLayout();
+        }
+
+        @Override
         public void requestForwardLayout() {
             if (mInAppKeyboard != null)
                 mInAppKeyboard.requestForwardLayout();
@@ -19186,6 +19266,112 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mChrome.requestSync(ChromeRenderer.SCOPE_ACCESSORY_RENDER);
     }
 
+    // MadameLabs fork: the floating command box (CommandBoxPopup).
+
+    @Nullable private com.termux.app.terminal.io.CommandBoxPopup mCommandBoxPopup;
+
+    /** MadameLabs fork: the Chip radius last applied, so a change in Settings redresses the bar. */
+    private int mAppliedChipRadius = Integer.MIN_VALUE;
+
+    private void syncChipRadius() {
+        int radius = mPreferences == null ? -1 : mPreferences.getStatusIndicatorCornerRadius();
+        if (radius == mAppliedChipRadius) return;
+        boolean first = mAppliedChipRadius == Integer.MIN_VALUE;
+        mAppliedChipRadius = radius;
+        if (!first) refreshTerminalWindowBar();
+    }
+
+    /** Shows or hides the command box popup over the window; answers whether it shows now. */
+    boolean toggleCommandBoxPopup() {
+        View content = findViewById(android.R.id.content);
+        if (!(content instanceof android.widget.FrameLayout)) return false;
+        return commandBoxPopup().toggle((android.widget.FrameLayout) content);
+    }
+
+    /** Puts the command box up as the Appearance editor's preview, or takes that preview down. */
+    private void previewCommandBox(boolean shown) {
+        if (!shown) {
+            if (mCommandBoxPopup != null) mCommandBoxPopup.hidePreview();
+            return;
+        }
+        View content = findViewById(android.R.id.content);
+        if (content instanceof android.widget.FrameLayout)
+            commandBoxPopup().showPreview((android.widget.FrameLayout) content);
+    }
+
+    @NonNull
+    private com.termux.app.terminal.io.CommandBoxPopup commandBoxPopup() {
+        if (mCommandBoxPopup == null) {
+            mCommandBoxPopup = new com.termux.app.terminal.io.CommandBoxPopup(this,
+                new com.termux.app.terminal.io.CommandBoxPopup.Host() {
+                    private TerminalView mLentFrom;
+
+                    @Override public boolean send(@NonNull String text) {
+                        TerminalSession session = getCurrentSession();
+                        if (session == null) return false;
+                        if (!session.isRunning()) {
+                            getTermuxTerminalSessionClient().removeFinishedSession(session);
+                            return true;
+                        }
+                        session.write(text.isEmpty() ? "\r" : text);
+                        return true;
+                    }
+                    @Override public void beginInput(@NonNull android.widget.EditText field) {
+                        beginTerminalToolbarExternalTextInput(field);
+                    }
+                    @Override public void endInput() {
+                        endTerminalToolbarExternalTextInput();
+                        TerminalView terminal = getTerminalView();
+                        if (terminal != null) terminal.requestFocus();
+                    }
+                    @Override public float terminalTextSizePx() {
+                        TerminalView terminal = getTerminalView();
+                        float size = terminal == null ? 0f : terminal.getTerminalTextSizePixels();
+                        return size > 0f ? size : dpToPx(14);
+                    }
+                    @Nullable @Override public android.graphics.Typeface terminalTypeface() {
+                        TerminalView terminal = getTerminalView();
+                        return terminal == null ? null : terminal.getTerminalTypeface();
+                    }
+                    @Override public void toggleDictation() {
+                        toggleVoiceDictation();
+                    }
+                    @Nullable @Override public com.termux.app.terminal.PaneSurfaceStyle paneSurfaceStyle() {
+                        com.termux.app.chrome.LookGlassStyle style = commandBoxGlassStyle();
+                        style.setWorn(true);
+                        // Dressed now by the popup; the next pass only re-dresses on a change.
+                        mCommandBoxGlassKey = style.key();
+                        return style;
+                    }
+                    @Override public void openSettings() {
+                        try {
+                            startActivity(com.termux.app.activities.SettingsActivity.createFragmentIntent(
+                                TermuxActivity.this,
+                                com.termux.app.fragments.settings.termux.CommandBoxPreferencesFragment.class,
+                                R.string.settings_command_box_title));
+                        } catch (RuntimeException e) {
+                            // No Settings to open: the box just closes.
+                        }
+                    }
+                    @Override public int terminalForegroundColor() {
+                        TerminalSession session = getCurrentSession();
+                        com.termux.terminal.TerminalEmulator emulator =
+                            session == null ? null : session.getEmulator();
+                        if (emulator == null) return 0;
+                        return emulator.mColors.mCurrentColors[
+                            com.termux.terminal.TextStyle.COLOR_INDEX_FOREGROUND];
+                    }
+                    @Override public void lendTerminalFocus(boolean lent) {
+                        // The terminal keeps saying it is focused, so a TUI that dims on a
+                        // focus-out (DECSET 1004) does not grey its text while the popup is open.
+                        if (mLentFrom != null) mLentFrom.setFocusLent(false);
+                        mLentFrom = lent ? getTerminalView() : null;
+                        if (mLentFrom != null) mLentFrom.setFocusLent(true);
+                    }
+                });
+        }
+        return mCommandBoxPopup;
+    }
     /**
      * The launcher's preferences, with the three sizes reading through the layout.
      *
@@ -21810,16 +21996,20 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     /**
      * The margin under the accessory stack: the shared bottom edge gap
      * ({@link ChromePolicy#bottomEdgeGapPx}) whatever the stack holds — the dock's rows, the
-     * keyboard, both — plus the system IME's lift while it stands under the dock. The same number
-     * with the keyboard up and down, so a slide that brings the keyboard in or puts it away lands
-     * the dock where the slide left it. Root/decor inset policy
+     * keyboard, both. The same number with the keyboard up and down, so a slide that brings the
+     * keyboard in or puts it away lands the dock where the slide left it. Root/decor inset policy
      * keeps the whole stack above the navigation bar; nothing here is for that. Also read for a
      * stack other than the one on screen: the arriving place's, mid-slide.
+     *
+     * <p>No system IME lift is added (MadameLabs fork): adjustResize already places
+     * terminal_root_container above the IME, and adding its height here lifts the whole dock a
+     * second time (HyperOS/Poco F7 in full screen, where both bars are hidden and the insets lift
+     * would otherwise engage).
      */
     private int resolveAccessoryStackBottomMarginPx(boolean toolbarShown, boolean keyboardShown) {
-        int lift = toolbarShown || keyboardShown ? mImeLiftPx : 0;
         boolean floating = arrangement().floating();
-        return lift + ChromePolicy.bottomEdgeGapPx(floating, mDock.appliedDockLayout().capsuleBottomGapPx);
+        // MadameLabs fork: no IME lift (adjustResize already lifts the content on HyperOS/Poco F7).
+        return ChromePolicy.bottomEdgeGapPx(floating, mDock.appliedDockLayout().capsuleBottomGapPx);
     }
 
     /**
@@ -24029,6 +24219,22 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             // None: the mode's scrim is drawn by the desktop itself and goes with it.
             @Override public void exitViews(@NonNull java.util.List<View> out) { }
         });
+        // MadameLabs fork. Outermost: the embedded keyboard goes down only on a press no surface
+        // above wanted.
+        registry.register(new com.termux.app.terminal.inappkeyboard.InAppKeyboardBack(() -> {
+            if (mInAppKeyboard == null) return null;
+            return new com.termux.app.terminal.inappkeyboard.InAppKeyboardBack.Keyboard() {
+                @Override public boolean isVisible() {
+                    return mInAppKeyboard != null && mInAppKeyboard.isVisible();
+                }
+                @Override public void hideForBack() {
+                    // The same way down as the KEYBOARD extra key, Display place frame included.
+                    if (mTouchpad.applyDisplayFrameKeyboard(false)) return;
+                    if (mInAppKeyboard != null) mInAppKeyboard.hide(
+                        com.termux.app.terminal.inappkeyboard.TermuxInAppKeyboard.HideReason.KEYBOARD_ACTION);
+                }
+            };
+        }));
         // terl-back: FULL_SCREEN
         // Full screen (#426): Back gives the window its room back, before the page's own Back runs.
         registry.register(new com.termux.app.chrome.OverlayRegistry.Overlay() {
@@ -24628,17 +24834,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mVoiceInput != null) return;
         if (fromKeyboard && (mInAppKeyboard == null || !mInAppKeyboard.isVisible())) return;
         com.termux.ai.TaiSettings tai = new com.termux.ai.TaiSettings(this);
-        // The settings' choice, or another installed speech model when that one's files are gone.
-        com.termux.ai.TaiModelSpec model = com.termux.ai.TaiSpeechModels.resolveActive(this);
-        if (model == null) {
-            AppNotice.show(this, R.drawable.ic_rl_mic, getString(R.string.voice_input_no_model), false);
+        // Groq transcribes each phrase remotely and needs only the remote model's Groq key; the
+        // on-device engine needs the settings' speech model, or another installed one when that
+        // one's files are gone. Either way the card, the cleanup and Insert are the same.
+        boolean groq = mPreferences.isInAppKeyboardVoiceGroq();
+        com.termux.ai.TaiModelSpec model = groq ? null : com.termux.ai.TaiSpeechModels.resolveActive(this);
+        if (groq ? !com.termux.ai.GroqTranscriber.isReady(this) : model == null) {
+            AppNotice.show(this, R.drawable.ic_rl_mic, getString(groq ? R.string.voice_input_groq_not_ready : R.string.voice_input_no_model), false);
             launchVoiceTyping(false);
             return;
         }
-        String modelId = model.id;
+        String modelId = groq ? com.termux.ai.GroqTranscriber.MODEL_ID : model.id;
         // Each installed graph carries its own window in its file name; the setting is only the
-        // preference for the next download.
-        int windowSeconds = com.termux.ai.TaiSpeechModels.windowSeconds(model);
+        // preference for the next download. Groq's Whisper reads 30 s at once.
+        int windowSeconds = groq ? com.termux.ai.GroqTranscriber.WINDOW_SECONDS
+            : com.termux.ai.TaiSpeechModels.windowSeconds(model);
         if (windowSeconds <= 0) windowSeconds = tai.getSttWindowSeconds();
         if (androidx.core.content.ContextCompat.checkSelfPermission(this,
                 android.Manifest.permission.RECORD_AUDIO)
@@ -24696,7 +24906,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             // speech model's own guess arrives later (onSpeechLanguage), and the keyboard's or the
             // phone's language is assumed only for text that reads as no language in particular.
             cleanup.setLanguageHint(language.forced != null ? language.forced
-                : com.termux.ai.TaiSpeechModels.isEnglishOnly(model) ? "en" : null);
+                : model != null && com.termux.ai.TaiSpeechModels.isEnglishOnly(model) ? "en" : null);
             cleanup.setLanguageFallback(VoiceLanguage.resolve(mPreferences.getInAppKeyboardVoiceLanguage(),
                 mInAppKeyboard == null ? null : mInAppKeyboard.getActiveTextLayoutId(), userLocale()).code);
             mVoiceCleanup = cleanup;
@@ -24734,14 +24944,15 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      * the graph falls back to while it is not sure what it hears; nothing for an English-only
      * graph or Parakeet, which decide alone. Both one-time notices live here: a setting Whisper
      * does not know (English is used), and a non-English choice against an {@code .en} model (the
-     * choice is ignored).
+     * choice is ignored). Groq ({@code model} null) is a multilingual Whisper: it is sent the
+     * forced language, and with Auto detects it, the hint only deciding when the card says so.
      */
     @NonNull
-    private VoiceLanguage.Choice resolveVoiceLanguage(@NonNull com.termux.ai.TaiModelSpec model) {
+    private VoiceLanguage.Choice resolveVoiceLanguage(@Nullable com.termux.ai.TaiModelSpec model) {
         mVoiceSpokenLanguage = null;
         String setting = mPreferences.getInAppKeyboardVoiceLanguage();
-        if (com.termux.ai.TaiSpeechModels.isParakeet(model.id, model.localPath)) return VoiceLanguage.Choice.NONE;
-        boolean englishOnly = com.termux.ai.TaiSpeechModels.isEnglishOnly(model);
+        if (model != null && com.termux.ai.TaiSpeechModels.isParakeet(model.id, model.localPath)) return VoiceLanguage.Choice.NONE;
+        boolean englishOnly = model != null && com.termux.ai.TaiSpeechModels.isEnglishOnly(model);
         if (englishOnly) {
             if (!VoiceLanguage.AUTO.equals(setting) && !VoiceLanguage.FALLBACK.equals(setting)
                 && !mVoiceEnglishOnlyNoticed) {
@@ -24806,11 +25017,14 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /**
-     * The speech engine in use: the one picked in Keyboard settings, or, never picked, on-device as
-     * soon as a speech model is installed and Android's recognizer before that.
+     * Whether the voice card takes the dictation: the engine picked in Keyboard settings is
+     * on-device or Groq, or, never picked, a speech model is installed. Android's recognizer
+     * otherwise.
      */
     private boolean voiceUsesOnDevice() {
-        if (mPreferences.isInAppKeyboardVoiceEngineChosen()) return mPreferences.isInAppKeyboardVoiceOnDevice();
+        if (mPreferences.isInAppKeyboardVoiceEngineChosen()) {
+            return mPreferences.isInAppKeyboardVoiceOnDevice() || mPreferences.isInAppKeyboardVoiceGroq();
+        }
         return com.termux.ai.TaiSpeechModels.resolveActive(this) != null;
     }
 
@@ -39888,6 +40102,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         @Override public boolean toggleVoiceDictation() {
             return TermuxActivity.this.toggleVoiceDictation();
+        }
+
+        @Override public boolean toggleCommandBoxPopup() {
+            return TermuxActivity.this.toggleCommandBoxPopup();
         }
 
         @Override public boolean toggleKeyboardClipboard() {

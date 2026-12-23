@@ -3,6 +3,7 @@ package com.termux.app.x11;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assume.assumeFalse;
 
 import android.app.Activity;
 import android.app.Application;
@@ -81,6 +82,8 @@ public class X11PaneFrameEmptyStateTest {
     @Test
     public void missingKeyboardDataOffersTheInstallAndAsksTheHostForWhatsMissing() {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        // The install button is the pkg editions' path; a Nix build has no command to offer.
+        assumeFalse(com.termux.app.AppEdition.running(activity).usesNixPackages());
         X11PaneFrame page = page(activity);
         int[] asked = {0};
         page.setHost(new X11PaneFrame.Host() {

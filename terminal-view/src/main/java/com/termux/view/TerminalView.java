@@ -96,6 +96,13 @@ public final class TerminalView extends View {
     private boolean mReportedFocus;
 
     /**
+     * MadameLabs fork: an input that types into this view's session holds its focus (the
+     * floating command box). The program keeps hearing it focused, so a TUI that dims on
+     * focus-out (DECSET 1004) does not grey its text while the box is typed into.
+     */
+    private boolean mFocusLent;
+
+    /**
      * How long a pane has to stay hidden before its program is told (DECSET 2033). Becoming visible
      * is reported at once; the wait keeps a scrub across several Trmx columns from flipping a
      * program between its hidden and full frame rate.
@@ -120,6 +127,7 @@ public final class TerminalView extends View {
         mHiddenReportPending = false;
         if (!mVisibleNow) sendVisibility(false);
     };
+
 
     /**
      * Whether this pane's cursor trail listener is turned on: the preference and the device's
@@ -922,12 +930,19 @@ public final class TerminalView extends View {
 
     /** Focus as a program sees it: this view's own focus while its window has focus too. */
     private void reportFocus() {
-        boolean focused = hasFocus() && hasWindowFocus();
+        boolean focused = (hasFocus() || mFocusLent) && hasWindowFocus();
         if (focused == mReportedFocus)
             return;
         mReportedFocus = focused;
         if (mEmulator != null)
             mEmulator.onFocusChanged(focused);
+    }
+
+    /** MadameLabs fork: see {@link #mFocusLent}. */
+    public void setFocusLent(boolean lent) {
+        if (mFocusLent == lent) return;
+        mFocusLent = lent;
+        reportFocus();
     }
 
     @Override
@@ -3333,6 +3348,17 @@ public final class TerminalView extends View {
         return true;
     }
 
+    /**
+     * MadameLabs fork: whether a key belongs to accent composition, so the kitty encoder leaves it
+     * to the legacy path: it is a dead key bare ({@code unshifted}) or with its modifiers
+     * ({@code composed}), or a dead key is waiting for it ({@code pendingAccent}).
+     */
+    static boolean composesAccent(int unshifted, int composed, int pendingAccent) {
+        return (unshifted & KeyCharacterMap.COMBINING_ACCENT) != 0
+            || (composed & KeyCharacterMap.COMBINING_ACCENT) != 0
+            || pendingAccent != 0;
+    }
+
     /** {@code cp} as the library takes key text: nothing for 0, a C0 control or DEL. */
     private static int libraryCodePoint(int cp) {
         return cp < 0x20 || cp == 0x7f ? 0 : cp;
@@ -3704,8 +3730,14 @@ public final class TerminalView extends View {
         if (flags == 0)
             return false;
         int unshifted = event.getUnicodeChar(0);
-        if ((unshifted & KeyCharacterMap.COMBINING_ACCENT) != 0) {
-            // A dead key. Composition happens in the legacy path, which owns mCombiningAccent.
+        // MadameLabs fork: the dead key may need the modifier it came with (AltGr, as scrcpy and
+        // some layouts send it), and the key after a dead key is the accent's to compose: both
+        // go to the legacy path, which owns mCombiningAccent. Asked with left Alt and Ctrl off,
+        // as the legacy path reads the character.
+        int composed = event.getUnicodeChar(event.getMetaState()
+            & ~(KeyEvent.META_CTRL_MASK | KeyEvent.META_ALT_LEFT_ON
+                | ((event.getMetaState() & KeyEvent.META_ALT_RIGHT_ON) != 0 ? 0 : KeyEvent.META_ALT_ON)));
+        if (composesAccent(unshifted, composed, mCombiningAccent)) {
             return false;
         }
         int modifiers = 0;

@@ -702,6 +702,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
             : Math.min(TERMUX_APP.MAX_STATUS_INDICATOR_CORNER_RADIUS, value);
     }
 
+    /** MadameLabs fork: the Chip radius setting writes the corner; -1 follows the bar's shape. */
+    public void setStatusIndicatorCornerRadius(int value) {
+        SharedPreferenceUtils.setInt(mSharedPreferences,
+            TERMUX_APP.KEY_STATUS_INDICATOR_CORNER_RADIUS,
+            value < 0 ? -1 : Math.min(TERMUX_APP.MAX_STATUS_INDICATOR_CORNER_RADIUS, value), false);
+    }
+
     /** Wallpaper blur radius (dp) of the terminal's bordered glass pane; 0 disables. */
     /**
      * Docked terminal frame corner radius (dp). Deliberately outside the surface cascade — see
@@ -2753,26 +2760,31 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
             TERMUX_APP.KEY_IN_APP_KEYBOARD_TAP_CORRECTION, value, false);
     }
 
-    /** {@code system} or {@code on_device}; anything else stored reads as the default. */
+    /** {@code system}, {@code on_device} or {@code groq}; anything else stored reads as the default. */
     public String getInAppKeyboardVoiceEngine() {
-        String value = SharedPreferenceUtils.getString(mSharedPreferences,
+        return normalizeVoiceEngine(SharedPreferenceUtils.getString(mSharedPreferences,
             TERMUX_APP.KEY_IN_APP_KEYBOARD_VOICE_ENGINE,
-            TERMUX_APP.DEFAULT_IN_APP_KEYBOARD_VOICE_ENGINE, true);
-        return TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_ON_DEVICE.equals(value)
-            ? TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_ON_DEVICE
-            : TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_SYSTEM;
+            TERMUX_APP.DEFAULT_IN_APP_KEYBOARD_VOICE_ENGINE, true));
     }
 
     public void setInAppKeyboardVoiceEngine(String value) {
-        String engine = TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_ON_DEVICE.equals(value)
-            ? TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_ON_DEVICE
-            : TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_SYSTEM;
         SharedPreferenceUtils.setString(mSharedPreferences,
-            TERMUX_APP.KEY_IN_APP_KEYBOARD_VOICE_ENGINE, engine, false);
+            TERMUX_APP.KEY_IN_APP_KEYBOARD_VOICE_ENGINE, normalizeVoiceEngine(value), false);
+    }
+
+    private static String normalizeVoiceEngine(String value) {
+        if (TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_ON_DEVICE.equals(value)) return TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_ON_DEVICE;
+        if (TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_GROQ.equals(value)) return TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_GROQ;
+        return TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_SYSTEM;
     }
 
     public boolean isInAppKeyboardVoiceOnDevice() {
         return TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_ON_DEVICE.equals(getInAppKeyboardVoiceEngine());
+    }
+
+    /** Groq's Whisper in the voice card, in place of an on-device speech model. */
+    public boolean isInAppKeyboardVoiceGroq() {
+        return TERMUX_APP.IN_APP_KEYBOARD_VOICE_ENGINE_GROQ.equals(getInAppKeyboardVoiceEngine());
     }
 
     /** Whether the speech engine was ever picked; unpicked, the app goes on-device once a speech model is installed. */
@@ -4320,7 +4332,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     public enum SurfaceSlot {
         DOCK("dock", LookGrid.Element.DOCK), KEYBOARD("keyboard", LookGrid.Element.KEYBOARD),
         STATUS("status", LookGrid.Element.STATUS), CANVAS("canvas", LookGrid.Element.TERMINAL),
-        WIDGETS("widgets", LookGrid.Element.WIDGETS), SHEETS("sheets", LookGrid.Element.SHEETS);
+        WIDGETS("widgets", LookGrid.Element.WIDGETS), SHEETS("sheets", LookGrid.Element.SHEETS),
+        /** MadameLabs fork: the command box popup's glass. */
+        COMMAND_BOX("command_box", LookGrid.Element.COMMAND_BOX);
 
         public final String key;
         /** The grid's element this surface is (ADR 0017). */

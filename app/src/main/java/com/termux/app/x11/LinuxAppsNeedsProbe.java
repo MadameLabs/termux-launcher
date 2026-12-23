@@ -37,7 +37,7 @@ public final class LinuxAppsNeedsProbe {
     @WorkerThread
     @NonNull
     public static LinuxAppsNeeds.Facts facts(@NonNull Context context, @NonNull LinuxDisplayBackend display) {
-        AppEdition edition = AppEdition.of(context.getPackageName());
+        AppEdition edition = AppEdition.running(context);
         Set<String> installed = InstalledPackageVersion.installedNames();
         boolean adreno = new File(X11GpuProbe.KGSL_DEVICE).exists();
         String refreshed = readText(TlstoreInstaller.refreshedCatalogFile());

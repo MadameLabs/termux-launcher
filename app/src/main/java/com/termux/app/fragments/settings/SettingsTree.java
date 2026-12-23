@@ -139,6 +139,8 @@ public final class SettingsTree {
             R.string.settings_terminal_sub_windows_title, R.xml.terminal_windows_preferences);
         page(terminal, PAGES + "StatusBarPreferencesFragment", R.string.settings_destination_status_bar,
             R.xml.status_bar_preferences);
+        page(terminal, PAGES + "CommandBoxPreferencesFragment", R.string.settings_command_box_title,
+            R.xml.command_box_preferences);
         String text = PAGES + "TerminalTextPreferencesFragment";
         page(terminal, text, R.string.settings_terminal_sub_text_title, R.xml.terminal_text_preferences);
         page(text, PAGES + "TermuxFontsPreferencesFragment", R.string.termux_fonts_preferences_title,
@@ -414,6 +416,8 @@ public final class SettingsTree {
                     case "terminal_margin_adjustment":
                     case "terminal_clipboard_read_reset":
                         return "TerminalClipboardPreferencesFragment";
+                    case "status_clock_shown":
+                    case "status_indicator_corner_radius":
                     case "status_widget_weather_location":
                         return "StatusBarPreferencesFragment";
                     case "show_in_recents_when_not_default":

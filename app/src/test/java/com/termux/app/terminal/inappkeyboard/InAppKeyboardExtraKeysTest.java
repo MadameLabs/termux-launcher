@@ -142,7 +142,7 @@ public class InAppKeyboardExtraKeysTest {
         KeyboardData withDefaults = LayoutModifier.modify(bundled,
             options(InAppKeyboardExtraKeys.defaultStoredValue()), resources);
         KeyboardData.Row bottom = withDefaults.rows.get(withDefaults.rows.size() - 1);
-        // Slot 2 is the north-east corner; Alt is the row's second key.
+        // Slot 2 is the north-east corner; Alt is the row's second key in TRMX.
         assertEquals(key, bottom.keys.get(1).getKeyValue(2));
 
         // Off, the loc slot goes with it.

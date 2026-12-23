@@ -116,6 +116,16 @@ public final class ContrastFloor {
      * being judged as opaque.
      */
     public static int atLeast(int color, int backdrop, double floor) {
+        return atLeast(color, backdrop, floor, false);
+    }
+
+    /**
+     * {@link #atLeast(int, int, double)}, but with {@code keepLightInk} text lighter than its
+     * backdrop only ever goes toward white (MadameLabs fork): where white cannot reach the floor
+     * it is white, never a mix toward black. On thin glass over a bright wallpaper that mix is the
+     * grey the pale ink turned into.
+     */
+    public static int atLeast(int color, int backdrop, double floor, boolean keepLightInk) {
         final double ground = luminance(backdrop);
         final double own = luminance(color);
         if (ratio(own, ground) >= floor) return color;
@@ -125,6 +135,8 @@ public final class ContrastFloor {
         final int extreme;
         if (awayBest >= floor) {
             extreme = away;
+        } else if (keepLightInk && away == WHITE) {
+            return (color & 0xFF000000) | (WHITE & 0xFFFFFF);
         } else {
             final double towardBest = ratio(luminance(toward), ground);
             if (towardBest < floor) {

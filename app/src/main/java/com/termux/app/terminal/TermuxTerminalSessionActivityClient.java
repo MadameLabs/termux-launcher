@@ -1303,11 +1303,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 // The glass floors are on while the panes are evened out, set before the build.
                 MaterialTerminalColorScheme.setGlassFloors(true);
                 props = MaterialTerminalColorScheme.create(mContext, level, ground, leaning,
-                    inkIsDecided(band));
+                    inkDecided(band, ground));
                 mTerminalInkPolarity = MaterialTerminalColorScheme.polarityOf(props);
                 MaterialTerminalColorScheme.rememberGround(mContext, ground, mTerminalInkPolarity);
                 mLastMaterialTerminalPaletteSignature = MaterialTerminalColorScheme.signature(
-                    mContext, level, ground, leaning, inkIsDecided(band));
+                    mContext, level, ground, leaning, inkDecided(band, ground));
                 mLastSchemeSignature = Long.MIN_VALUE;
                 // The active roles are built here, on the main thread, from the activity's theme, so
                 // the files describe the same palette the terminal just took. The dark and light
@@ -1331,7 +1331,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 TerminalContrastLevel level =
                     com.termux.app.chrome.LegibilityLevel.terminalContrast(mHost.preferences());
                 int ground = mHost.terminalTextGround();
-                props = SchemeContrast.apply(loaded, ground, level);
+                // MadameLabs fork: a fixed scheme is worn exactly as the file says; nothing re-tones
+                // it for the wallpaper (on thin glass that turned the default palette olive).
+                props = loaded;
                 mLastSchemeSignature = schemeSignature(level, ground);
                 // With or without a custom theme: rewrite the material-colors files from the scheme
                 // so shells do not keep the old wallpaper palette.
@@ -1543,7 +1545,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         com.termux.app.chrome.ChromeInk.Polarity band = mHost.terminalBandPolarity();
         int signature = MaterialTerminalColorScheme.signature(mContext,
             com.termux.app.chrome.LegibilityLevel.terminalContrast(mHost.preferences()),
-            ground, decidedInk(band, ground), inkIsDecided(band));
+            ground, decidedInk(band, ground), inkDecided(band, ground));
         if (signature == mLastMaterialTerminalPaletteSignature) return;
         applyTerminalColors();
     }
@@ -1561,17 +1563,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     @Nullable
     private com.termux.app.chrome.ChromeInk.Polarity decidedInk(
             @Nullable com.termux.app.chrome.ChromeInk.Polarity band, int ground) {
+        // MadameLabs fork: on glass thinner than the pale-ink line the ink is pale, whatever the
+        // band measured. Over a bright wallpaper the band chose dark ink and the whole palette went
+        // olive and grey below ~35%; the person wants white text on clear glass.
+        if (paleOnThinGlass(ground)) return com.termux.app.chrome.ChromeInk.Polarity.PALE_INK;
         com.termux.app.chrome.ChromeInk.Polarity decided = band != null ? band : inkLeaning(ground);
         return TerminalSurfacePolicy.trmxWindowInk(isNightTheme(), decided);
-    }
-
-    /**
-     * Whether {@link #decidedInk} is a verdict the palette takes as it is: the band's, or the
-     * dark theme's windows ({@link TerminalSurfacePolicy#trmxWindowInk}), which the
-     * ground must not weigh over again.
-     */
-    private boolean inkIsDecided(@Nullable com.termux.app.chrome.ChromeInk.Polarity band) {
-        return band != null || isNightTheme();
     }
 
     /** Whether the activity wears its dark theme (the app's night mode, pinned or the system's). */
@@ -1579,6 +1576,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         return (mContext.getResources().getConfiguration().uiMode
             & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** Whether the ink is settled before the palette weighs the ground: a band verdict or thin glass. */
+    private boolean inkDecided(@Nullable com.termux.app.chrome.ChromeInk.Polarity band, int ground) {
+        return band != null || isNightTheme() || paleOnThinGlass(ground);
+    }
+
+    /** MadameLabs fork: translucent pane below {@link TerminalSurfacePolicy#PALE_INK_BELOW_OPACITY}. */
+    private boolean paleOnThinGlass(int ground) {
+        return android.graphics.Color.alpha(ground) != 0
+            && terminalOpacity() < TerminalSurfacePolicy.PALE_INK_BELOW_OPACITY;
+    }
+
+    private int terminalOpacity() {
+        return mHost.preferences() != null
+            ? mHost.preferences().getTerminalBackgroundOpacity() : 100;
     }
 
     /**
@@ -1602,9 +1615,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private void applyTextBackdropToPanes() {
         int backdrop = mHost.terminalTextSurface();
         double floor = terminalContrastFloor(mHost.preferences());
-        // The dark theme's panes wear pale ink whatever the backdrop voted: the floor never
-        // darkens it (round 6: near-black text over a bright wallpaper).
-        boolean heldPale = TerminalSurfacePolicy.holdsPaleInk(isNightTheme());
+        // The dark theme's panes — and in this fork, glass thin enough to lean to pale ink — wear
+        // pale ink whatever the backdrop voted: the floor never darkens it.
+        boolean heldPale = TerminalSurfacePolicy.holdsPaleInk(isNightTheme())
+            || (android.graphics.Color.alpha(backdrop) != 0
+                && inkLeaning(backdrop) == com.termux.app.chrome.ChromeInk.Polarity.PALE_INK);
         for (com.termux.view.TerminalView view : mHost.paneViews()) {
             if (view == null) continue;
             view.setContrastBackdrop(backdrop);
@@ -1622,6 +1637,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             @Nullable com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences preferences) {
         if (preferences == null && !com.termux.app.chrome.AndroidReading.highContrastText())
             return com.termux.view.ContrastFloor.TEXT;
+        // MadameLabs fork: with a fixed scheme (wallpaper colours off) no floor moves its colours;
+        // 1:1 is met by every colour on every ground.
+        if (preferences != null && !preferences.isTerminalDynamicColorsEnabled()) return 1d;
         return com.termux.app.chrome.LegibilityLevel.terminalContrast(preferences).bodyTarget;
     }
 

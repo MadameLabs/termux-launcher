@@ -786,7 +786,7 @@ public final class X11PaneFrame extends PaneContentFrame
      */
     private void applyEmptyState() {
         DisplayEmptyStatePolicy.State state = DisplayEmptyStatePolicy.decide(mEnabled,
-            X11CliInstaller.hasKeyboardData(), AppEdition.of(getContext().getPackageName()),
+            X11CliInstaller.hasKeyboardData(), AppEdition.running(getContext()),
             mStartFailure);
         View message = findViewById(R.id.x11_pane_empty_message);
         if (message instanceof android.widget.TextView) {

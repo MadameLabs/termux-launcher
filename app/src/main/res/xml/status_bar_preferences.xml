@@ -8,6 +8,22 @@
         app:title="@string/settings_layout_editor_title"
         app:summary="@string/settings_appearance_door_summary" />
 
+    <!-- MadameLabs fork: clock switch and chip corner radius; the rest of the bar is the editor's Status bar card. -->
+    <PreferenceCategory app:title="@string/settings_status_clock_header">
+        <SwitchPreferenceCompat
+            app:key="status_clock_shown"
+            app:title="@string/settings_status_clock_shown_title"
+            app:summary="@string/settings_status_clock_shown_summary"
+            app:defaultValue="true" />
+        <ListPreference
+            app:key="status_indicator_corner_radius"
+            app:title="@string/termux_surface_tuning_indicator_radius"
+            app:entries="@array/status_indicator_corner_radius_entries"
+            app:entryValues="@array/status_indicator_corner_radius_values"
+            app:defaultValue="-1"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
     <!-- Which indicators the bar shows, its clock and the temperature unit are the editor's Status
          bar card. The place the weather follows stays here. -->
     <PreferenceCategory app:title="@string/settings_status_weather_header">

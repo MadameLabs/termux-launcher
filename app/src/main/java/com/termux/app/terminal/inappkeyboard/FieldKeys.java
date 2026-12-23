@@ -91,6 +91,8 @@ public final class FieldKeys {
             case SWITCH_FORWARD:
             case SWITCH_BACKWARD:
             case SWITCH_GREEKMATH:
+            case SWITCH_FULL:
+            case SWITCH_SYMBOLS:
             case CAPS_LOCK:
             case SWITCH_VOICE_TYPING:
             case SWITCH_VOICE_TYPING_CHOOSER:

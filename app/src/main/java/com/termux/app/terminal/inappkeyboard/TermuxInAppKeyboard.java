@@ -56,6 +56,8 @@ public final class TermuxInAppKeyboard {
     static final String LAYOUT_MAIN = LauncherKeyboardLayouts.LAYOUT_MAIN;
     static final String LAYOUT_NUMERIC = "numeric";
     static final String LAYOUT_GREEK_MATH = "greekmath";
+    static final String LAYOUT_FULL = "full_qwerty";
+    static final String LAYOUT_SYMBOLS = "symbols";
 
     public enum ShowReason {
         FIRST_ENABLE,
@@ -177,6 +179,8 @@ public final class TermuxInAppKeyboard {
     private KeyboardData mMainKeyboardData;
     private KeyboardData mNumericKeyboardData;
     private KeyboardData mGreekMathKeyboardData;
+    private KeyboardData mFullKeyboardData;
+    private KeyboardData mSymbolsKeyboardData;
     /** Parsed bundled text layouts, keyed by catalogue id. Dropped whenever extra keys move. */
     private final Map<String, KeyboardData> mTextLayoutCache = new HashMap<>();
     /** {@link #trmxLayoutStamp} when the layouts were last built. */
@@ -530,6 +534,8 @@ public final class TermuxInAppKeyboard {
         mMainKeyboardData = null;
         mNumericKeyboardData = null;
         mGreekMathKeyboardData = null;
+        mFullKeyboardData = null;
+        mSymbolsKeyboardData = null;
         mTextLayoutCache.clear();
         mSystemImeFocusListener = null;
         mAttachedSession = null;
@@ -1420,6 +1426,20 @@ public final class TermuxInAppKeyboard {
         selectLayout(LAYOUT_GREEK_MATH);
     }
 
+    public void requestFullLayout() {
+        selectLayout(LAYOUT_FULL);
+    }
+
+    public void requestSymbolsLayout() {
+        selectLayout(LAYOUT_SYMBOLS);
+    }
+
+    /** The numeric, Greek/math, full QWERTY and symbols pads: reached by their own keys, never in the ring. */
+    static boolean isPad(@Nullable String layoutId) {
+        return LAYOUT_NUMERIC.equals(layoutId) || LAYOUT_GREEK_MATH.equals(layoutId)
+            || LAYOUT_FULL.equals(layoutId) || LAYOUT_SYMBOLS.equals(layoutId);
+    }
+
     /**
      * The next text layout in the user's ring. Upstream's {@code switch_forward} key means this,
      * and so does the {@code keyboard.cycle_layout} action.
@@ -2011,6 +2031,8 @@ public final class TermuxInAppKeyboard {
         mMainKeyboardData = null;
         mNumericKeyboardData = null;
         mGreekMathKeyboardData = null;
+        mFullKeyboardData = null;
+        mSymbolsKeyboardData = null;
         if (mLayoutLoader != null)
             mLayoutLoader.setLayoutOptions(mLayoutOptions);
         for (TermuxInAppKeyboardLayoutLoader loader : mFileLayoutLoaders.values())
@@ -2439,8 +2461,7 @@ public final class TermuxInAppKeyboard {
             return;
         mActiveTextLayoutId = active;
         // A modal pad keeps its place; it picks the new ring position up when it returns to text.
-        if (applyToView && !LAYOUT_NUMERIC.equals(mSelectedLayoutId)
-            && !LAYOUT_GREEK_MATH.equals(mSelectedLayoutId))
+        if (applyToView && !isPad(mSelectedLayoutId))
             selectLayout(active);
     }
 
@@ -2462,27 +2483,60 @@ public final class TermuxInAppKeyboard {
         for (String id : mLayoutRing)
             recheckLayoutFile(id);
         recheckLayoutFile(mActiveTextLayoutId);
+        // A pad's file is only watched once it exists or the pad has been opened.
+        for (String pad : PADS)
+            if (mFileLayoutLoaders.containsKey(pad) || padFileExists(pad))
+                recheckLayoutFile(pad);
+    }
+
+    private static final String[] PADS = {
+        LAYOUT_NUMERIC, LAYOUT_GREEK_MATH, LAYOUT_FULL, LAYOUT_SYMBOLS};
+
+    private static boolean padFileExists(String pad) {
+        File file = KeyboardLayoutFiles.overrideFile(KeyboardLayoutFiles.defaultHome(), pad);
+        return file != null && file.isFile();
+    }
+
+    /** The bundled XML a pad's file in {@code ~/.termux/keyboard/layouts/} stands in for. */
+    static int padResId(String pad) {
+        switch (pad) {
+            case LAYOUT_NUMERIC: return juloo.keyboard2.R.xml.numeric;
+            case LAYOUT_GREEK_MATH: return juloo.keyboard2.R.xml.greekmath;
+            case LAYOUT_FULL: return juloo.keyboard2.R.xml.full_qwerty;
+            case LAYOUT_SYMBOLS: return juloo.keyboard2.R.xml.symbols;
+            default: return 0;
+        }
     }
 
     /**
      * Rechecks {@code layoutId}'s file — a stat, and a background parse only when it changed —
-     * creating its loader on first use. The launcher layout and the modal pads have their own.
+     * creating its loader on first use. The launcher layout has its own; a pad's file is
+     * {@code layouts/<pad id>.xml} over the bundled pad.
      */
     private void recheckLayoutFile(String layoutId) {
-        if (!mEnabled || mDestroyed || layoutId == null || LAYOUT_MAIN.equals(layoutId)
-            || LAYOUT_NUMERIC.equals(layoutId) || LAYOUT_GREEK_MATH.equals(layoutId))
+        if (!mEnabled || mDestroyed || layoutId == null || LAYOUT_MAIN.equals(layoutId))
             return;
         TermuxInAppKeyboardLayoutLoader loader = mFileLayoutLoaders.get(layoutId);
         if (loader == null) {
-            LauncherKeyboardLayouts.Layout layout = LauncherKeyboardLayouts.find(
-                requireContainer().getResources(), layoutId);
             File file = KeyboardLayoutFiles.overrideFile(KeyboardLayoutFiles.defaultHome(),
                 layoutId);
-            if (layout == null || file == null)
+            if (file == null)
                 return;
-            // A user layout has no bundled original; a broken one falls back as layout.xml does.
-            int fallbackResId = layout.xmlResId != 0 ? layout.xmlResId
-                : juloo.keyboard2.R.xml.termux_launcher_qwerty;
+            int fallbackResId;
+            if (isPad(layoutId)) {
+                // Untouched pads keep their bundled parse and cost no loader.
+                if (!file.isFile())
+                    return;
+                fallbackResId = padResId(layoutId);
+            } else {
+                LauncherKeyboardLayouts.Layout layout = LauncherKeyboardLayouts.find(
+                    requireContainer().getResources(), layoutId);
+                if (layout == null)
+                    return;
+                // A user layout has no bundled original; a broken one falls back as layout.xml does.
+                fallbackResId = layout.xmlResId != 0 ? layout.xmlResId
+                    : juloo.keyboard2.R.xml.termux_launcher_qwerty;
+            }
             loader = new TermuxInAppKeyboardLayoutLoader(requireContainer().getContext(), file,
                 fallbackResId, mLayoutExecutor, mHost::runOnMain, mLayoutOptions,
                 mLayoutErrorReporter);
@@ -2755,6 +2809,11 @@ public final class TermuxInAppKeyboard {
     }
 
     private KeyboardData getParsedLayoutData(String layoutId) {
+        if (isPad(layoutId)) {
+            KeyboardData fromFile = fileLayoutData(layoutId);
+            if (fromFile != null)
+                return fromFile;
+        }
         switch (layoutId) {
             case LAYOUT_NUMERIC:
                 if (mNumericKeyboardData == null)
@@ -2764,6 +2823,14 @@ public final class TermuxInAppKeyboard {
                 if (mGreekMathKeyboardData == null)
                     mGreekMathKeyboardData = loadBundledLayout(juloo.keyboard2.R.xml.greekmath);
                 return mGreekMathKeyboardData;
+            case LAYOUT_FULL:
+                if (mFullKeyboardData == null)
+                    mFullKeyboardData = loadBundledLayout(juloo.keyboard2.R.xml.full_qwerty);
+                return mFullKeyboardData;
+            case LAYOUT_SYMBOLS:
+                if (mSymbolsKeyboardData == null)
+                    mSymbolsKeyboardData = loadBundledLayout(juloo.keyboard2.R.xml.symbols);
+                return mSymbolsKeyboardData;
             case LAYOUT_MAIN:
                 if (mMainKeyboardData == null && mLayoutLoader != null)
                     mMainKeyboardData = mLayoutLoader.getLastKnownGood();
@@ -2771,19 +2838,28 @@ public final class TermuxInAppKeyboard {
                     mMainKeyboardData = loadBundledLayout(juloo.keyboard2.R.xml.termux_launcher_qwerty);
                 return mMainKeyboardData;
             default:
-                TermuxInAppKeyboardLayoutLoader loader = mFileLayoutLoaders.get(layoutId);
-                KeyboardData fromFile = loader == null ? null : loader.getLastKnownGood();
-                // Reached before its background parse landed: read the file now rather than
-                // flash the layout it falls back to.
-                if (fromFile == null && loader != null) {
-                    fromFile = loader.loadFileNow();
-                    if (fromFile != null && LauncherKeyboardLayouts.isUserLayout(layoutId))
-                        LauncherKeyboardLayouts.rememberUserLabel(layoutId, fromFile.name);
-                }
+                KeyboardData fromFile = fileLayoutData(layoutId);
                 if (fromFile != null)
                     return fromFile;
                 return getBundledTextLayoutData(layoutId);
         }
+    }
+
+    /** {@code layoutId}'s file as its loader last parsed it, or null when it has no loader. */
+    @Nullable
+    private KeyboardData fileLayoutData(String layoutId) {
+        TermuxInAppKeyboardLayoutLoader loader = mFileLayoutLoaders.get(layoutId);
+        if (loader == null)
+            return null;
+        KeyboardData fromFile = loader.getLastKnownGood();
+        // Reached before its background parse landed: read the file now rather than
+        // flash the layout it falls back to.
+        if (fromFile == null) {
+            fromFile = loader.loadFileNow();
+            if (fromFile != null && LauncherKeyboardLayouts.isUserLayout(layoutId))
+                LauncherKeyboardLayouts.rememberUserLabel(layoutId, fromFile.name);
+        }
+        return fromFile;
     }
 
     /**
@@ -2820,8 +2896,7 @@ public final class TermuxInAppKeyboard {
     /** Any modal pad, any catalogued text layout, or — for anything else — where the ring is. */
     @NonNull
     private String normalizeLayoutId(@Nullable String layoutId) {
-        if (LAYOUT_NUMERIC.equals(layoutId) || LAYOUT_GREEK_MATH.equals(layoutId)
-            || LAYOUT_MAIN.equals(layoutId))
+        if (isPad(layoutId) || LAYOUT_MAIN.equals(layoutId))
             return layoutId;
         if (layoutId != null && LauncherKeyboardLayouts.find(
                 requireContainer().getResources(), layoutId) != null)

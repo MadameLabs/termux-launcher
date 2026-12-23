@@ -40,7 +40,7 @@ public final class LinuxAppsMissingOffer {
             LinuxAppsNeeds.Missing found = null;
             try {
                 SharedPreferences prefs = GuiAppsSetupGuide.preferences(app);
-                AppEdition edition = AppEdition.of(app.getPackageName());
+                AppEdition edition = AppEdition.running(app);
                 // The cheap half first: before set-up has run there is nothing to probe for.
                 if (!GuiAppsSetup.routesFor(edition).isEmpty()
                     && GuiAppsSetupGuide.finished(prefs, edition)) {
@@ -70,7 +70,7 @@ public final class LinuxAppsMissingOffer {
         Thread thread = new Thread(() -> {
             LinuxAppsNeeds.Missing found = null;
             try {
-                AppEdition edition = AppEdition.of(app.getPackageName());
+                AppEdition edition = AppEdition.running(app);
                 LinuxAppsNeeds.Missing missing = LinuxAppsNeeds.missing(
                     LinuxAppsNeedsProbe.facts(app, display));
                 boolean hasGuide = !GuiAppsSetup.routesFor(edition).isEmpty();

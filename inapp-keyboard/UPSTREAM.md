@@ -307,6 +307,32 @@ fails when the catalogue has gone stale.
   changes, drawn at `PASTE_PICTURE_SCALE` (0.78) of the key's size so the full-em picture
   matches the key-font glyphs beside it; colour and the value sent are the key's own. Upstream has
   no such state.
+- `numeric.xml` (MadameLabs fork, 2026-11-15): the third row's modifier key is `loc alt`, with
+  `shift` on its north-east corner and no `fn` (upstream: `shift`, `fn` north-east, `loc alt`
+  south-east). The digits 1 to 9 carry F1 to F9 on their south-east corner, and the wide 0 carries
+  F10 (south-east), F11 (south-west) and F12 (north-east), each written
+  `:keyevent symbol='F₄' flags='small':134` (Android key codes 131 to 142), so the F keys draw small
+  with a subscript number. Upstream's numeric layout has no F keys. A refresh re-applies both.
+
+- `full_qwerty.xml` and the `switch_full` key (MadameLabs fork, 2026-11-16): a launcher pad, a
+  symbols-first QWERTY in five rows of 10 units (revised the same day from 13: the digits, the
+  Tab/Esc column and the right-hand punctuation moved to the letters' corners), reached by `switch_full` (label `abc+`,
+  `KeyValue.Event.SWITCH_FULL`, appended after `HIDE_SELF`) and left by `switch_text`. The
+  launcher layout puts it on the Alt key's down-left corner, `bottom_row.xml` on the Fn key's.
+  Upstream has neither the event nor the layout.
+
+- `symbols.xml` and the `switch_symbols` key (MadameLabs fork, 2026-11-17): the `#+=` pad, ten
+  columns of ASCII symbols with no digits and the rarer symbols on corners, reached by
+  `switch_symbols` (label `#+=`, `KeyValue.Event.SWITCH_SYMBOLS`, appended after `SWITCH_FULL`).
+  Upstream has neither. `switch_text` reads `>_` instead of upstream's `ABC`.
+- The layouts key (MadameLabs fork, 2026-11-17): `termux_launcher_qwerty.xml`,
+  `termux_launcher_minimal.xml`, `full_qwerty.xml` and `symbols.xml` carry a one-unit key right
+  of Alt (centre `switch_full` or `switch_text`; nw `switch_full`, ne `switch_numeric`,
+  sw `switch_symbols`, se `switch_greekmath`, the layout's own corner and the tap's left empty),
+  the space bar one unit narrower. `numeric.xml`'s bottom-left `switch_text` key becomes the
+  layouts key and its `switch_greekmath` key becomes `ctrl`; `greekmath.xml`'s `switch_text` key
+  becomes the layouts key and its `switch_numeric` key becomes `loc esc` with `loc tab` up-right.
+  A refresh re-applies these.
 - Edge reach (local addition, 2026-11-16): `Keyboard2View.getKeyForPress` is what `onTouch`
   asks on finger-down. A press on the keyboard's frame starts the outer key beside it: the margin
   above the top row, the margin under the bottom row, the side margins, and a row's indent up to
