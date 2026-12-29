@@ -47,6 +47,9 @@ public class ExtraKeyIconRegistryTest {
             ExtraKeyActionLabels.defaultCapGlyph(LauncherToolRegistry.TOOL_PANE_RENAME_PROMPT));
         assertEquals(ExtraKeyIcons.string(ExtraKeyIcons.KEYBOARD),
             ExtraKeyActionLabels.defaultCapGlyph(LauncherToolRegistry.TOOL_KEYBOARD_SHOW));
+        // MadameLabs fork: with an icon, the Dock draws it for a swipe-up act instead of the name.
+        assertEquals(ExtraKeyIcons.string(ExtraKeyIcons.KEYBOARD),
+            ExtraKeyActionLabels.defaultCapGlyph(LauncherToolRegistry.TOOL_TERMINAL_TOGGLE_COMMAND_BOX));
         // A row that picks one value is told apart by it, except the wall's places.
         assertNull(ExtraKeyActionLabels.defaultCapGlyph(
             LauncherToolRegistry.TOOL_KEYBOARD_SELECT_LAYOUT, "qwerty"));

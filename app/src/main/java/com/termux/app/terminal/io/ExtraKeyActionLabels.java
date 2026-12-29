@@ -228,6 +228,7 @@ public final class ExtraKeyActionLabels {
             case LauncherToolRegistry.TOOL_APP_OPEN_APP_DRAWER: return icon(ExtraKeyIcons.APPS);
             case LauncherToolRegistry.TOOL_OVERVIEW_TOGGLE: return icon(ExtraKeyIcons.SESSIONS);
             case LauncherToolRegistry.TOOL_TERMINAL_TOGGLE_SOFT_KEYBOARD: return icon(ExtraKeyIcons.KEYBOARD);
+            case LauncherToolRegistry.TOOL_TERMINAL_TOGGLE_COMMAND_BOX: return icon(ExtraKeyIcons.KEYBOARD); // MadameLabs fork
             case LauncherToolRegistry.TOOL_KEYBOARD_SHOW: return icon(ExtraKeyIcons.KEYBOARD);
             case LauncherToolRegistry.TOOL_KEYBOARD_HIDE: return icon(ExtraKeyIcons.KEYBOARD);
             case LauncherToolRegistry.TOOL_KEYBOARD_TOGGLE_ENABLED: return icon(ExtraKeyIcons.KEYBOARD);
